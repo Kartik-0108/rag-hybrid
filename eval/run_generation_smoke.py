@@ -63,7 +63,7 @@ def select_cases(items: Sequence[GoldEvalItem]) -> list[GoldEvalItem]:
 def evidence_abstention(answer: Answer) -> bool:
     # Provider errors and malformed answers must not inflate the abstention rate.
     return answer.abstained and any(
-        reason in {"empty_context", "below_evidence_threshold", "insufficient_evidence"}
+        reason in {"empty_context", "below_evidence_threshold", "insufficient_evidence", "off_topic_answer"}
         for reason in answer.warnings
     )
 
@@ -72,14 +72,16 @@ async def measure(
     cases: Sequence[GoldEvalItem], retriever: RerankedRetriever, llm: LLM, config: Settings
 ) -> dict[str, object]:
     rows: list[dict[str, object]] = []
-    verified = abstentions = 0
+    valid = relevant = verified = abstentions = 0
     for item in cases:
         started = perf_counter()
         candidates = retriever.scored(item.question, 5)
         answer = await generate(item.question, candidates, llm, config)
         latency = (perf_counter() - started) * 1000
-        passed = not answer.abstained and bool(answer.citations)
+        passed = answer.citation_valid and answer.answer_relevant is True and not answer.abstained
         if item.answerable:
+            valid += int(answer.citation_valid)
+            relevant += int(answer.answer_relevant is True)
             verified += int(passed)
         elif evidence_abstention(answer):
             abstentions += 1
@@ -93,6 +95,10 @@ async def measure(
     return {
         "answerable_count": positives, "unanswerable_count": negatives,
         "verified_count": verified, "abstention_count": abstentions,
+        # Both checks use all answerable questions as their denominator.
+        "citation_valid_count": valid, "answer_relevant_count": relevant,
+        "citation_valid_rate": valid / positives,
+        "answer_relevant_rate": relevant / positives,
         "answerable_citation_pass_rate": verified / positives,
         "unanswerable_abstention_rate": abstentions / negatives,
         "results": rows,
