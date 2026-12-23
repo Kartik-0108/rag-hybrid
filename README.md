@@ -3,6 +3,41 @@
 This project compares BM25, dense retrieval, reciprocal rank fusion (RRF)
 and cross-encoder reranking on the same questions and document chunks.
 
+## Untuned baseline for RFC 9110 and RFC 9111
+
+**Hybrid RRF + MiniLM found the supporting quote for 21 of 25 questions in
+the first five results and 24 of 25 in the first ten.** The four runs used
+the same 1,717 chunks and 30 questions. Retrieval metrics exclude the five
+unanswerable questions, which are evaluated separately for abstention.
+
+Generated with `python -m eval.compare_reports` from the saved reports.
+Deltas use unrounded scores.
+
+**Benchmark** - 30 questions - 25 answerable
+
+Scores use a 0 to 1 scale. Parentheses show absolute deltas vs BM25.
+
+| Mode | Page Recall@5 | Page Recall@10 | Page MRR@10 | Quote Recall@5 | Quote Recall@10 | Quote MRR@10 | unanswerable_count |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| BM25 | 0.680 | 0.800 | 0.589 | 0.680 | 0.800 | 0.589 | 5 |
+| Dense | 0.560 (-0.120) | 0.800 (+0.000) | 0.417 (-0.172) | 0.560 (-0.120) | 0.800 (+0.000) | 0.417 (-0.172) | 5 |
+| Hybrid RRF | 0.720 (+0.040) | 0.840 (+0.040) | 0.566 (-0.023) | 0.720 (+0.040) | 0.840 (+0.040) | 0.566 (-0.023) | 5 |
+| Hybrid + Rerank | 0.840 (+0.160) | 0.960 (+0.160) | 0.693 (+0.103) | 0.840 (+0.160) | 0.960 (+0.160) | 0.691 (+0.102) | 5 |
+
+### Key Findings
+
+- **Exact HTTP headers and directives favored BM25.** On the ten exact-term
+  questions, BM25 found 9 of 10 quotes in the top five, compared with 8 of 10
+  for dense retrieval. BM25 found `Age` and `only-if-cached` where dense
+  missed them. Dense found `ETag` where BM25 missed it.
+- **Reranking improved early retrieval.** Recall@5 rose from 0.680 with BM25
+  to 0.720 with RRF and 0.840 with MiniLM reranking. The +0.160 gain over
+  BM25 represents four more hits. Recall@10 reached 0.960.
+- **Page and quote recall matched** at both cutoffs for every mode. That
+  argues against widespread chunk-boundary errors on this set. The small
+  reranked MRR gap (0.693 page, 0.691 quote) shows that the first relevant
+  page can still precede the chunk containing the quote.
+
 ## Architecture
 
 ```mermaid
@@ -43,40 +78,10 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-### Reproduce the sample
+## Prepare the RFC corpus (optional)
 
-The fictional handbook in `eval/sample/raw/` matches the three starter
-questions in `eval/dataset.json`. Sample runs use `data/processed/sample.jsonl`
-and separate `sample-*.json` reports.
-
-```powershell
-.\.venv\Scripts\python.exe -m app.ingestion.ingest --sample
-foreach ($mode in 'bm25','dense','hybrid','hybrid_rerank') {
-    .\.venv\Scripts\python.exe -m eval.run_eval --retriever $mode --sample
-    if ($LASTEXITCODE -ne 0) { throw "Evaluation failed for $mode" }
-}
-.\.venv\Scripts\python.exe -m eval.compare_reports --sample --show-failures
-```
-
-## Untuned results
-
-**The 30-question internal benchmark is pending.** It requires the source
-documents and matching gold JSON. The table below covers only the fictional
-handbook (12 chunks). Both answerable examples ranked first in every mode.
-This small sample cannot establish a performance advantage.
-
-**Sample** - 3 questions - 2 answerable
-
-Scores use a 0 to 1 scale. Parentheses show absolute deltas vs BM25.
-
-| Mode | Page Recall@5 | Page Recall@10 | Page MRR@10 | Quote Recall@5 | Quote Recall@10 | Quote MRR@10 | unanswerable_count |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| BM25 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1 |
-| Dense | 1.000 (+0.000) | 1.000 (+0.000) | 1.000 (+0.000) | 1.000 (+0.000) | 1.000 (+0.000) | 1.000 (+0.000) | 1 |
-| Hybrid RRF | 1.000 (+0.000) | 1.000 (+0.000) | 1.000 (+0.000) | 1.000 (+0.000) | 1.000 (+0.000) | 1.000 (+0.000) | 1 |
-| Hybrid + Rerank | 1.000 (+0.000) | 1.000 (+0.000) | 1.000 (+0.000) | 1.000 (+0.000) | 1.000 (+0.000) | 1.000 (+0.000) | 1 |
-
-## Prepare a public 30-question draft
+The benchmark uses `eval/dataset.json`. If the RFC PDFs are already in
+`data/raw/`, skip to [Run the benchmark](#run-the-30-question-benchmark).
 
 The optional generator downloads [RFC 9110, HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.pdf)
 and [RFC 9111, HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.pdf).
@@ -116,8 +121,9 @@ before switching back to an internal corpus.
 
 ## Run the 30-question benchmark
 
-For a separate internal benchmark, place text PDFs and Markdown files under `data/raw/`. Set `EVAL_DATASET_PATH`
-in a local `.env` to your 30-question gold JSON file. Keep internal questions and quotes
+Use the two RFC PDFs in `data/raw/` with the matching `eval/dataset.json`.
+For a separate internal benchmark, set `RAW_DIR` and `EVAL_DATASET_PATH`
+in a local `.env` to the documents directory and corresponding gold JSON. Keep internal questions and quotes
 out of version control. Use the starter schema with null evidence fields for
 unanswerable questions.
 
@@ -185,6 +191,39 @@ FastEmbed's ONNX MiniLM cross-encoder. The model downloads on first use.
 Model loading failures surface as errors so a reranked run cannot silently
 turn into a fusion-only run. Reports record both model IDs and search limits.
 
+## Generation smoke test
+
+Run from the project root after the retrieval benchmark. The offline command
+requires the cached BGE and MiniLM weights and local chunks. It reuses the
+local Qdrant collection for the same model and corpus when complete.
+
+```powershell
+.\.venv\Scripts\python.exe -m eval.run_generation_smoke --mode mock
+```
+
+The runner sends the first three answerable questions and all five
+unanswerable questions through `hybrid_rerank` with the API default of
+five results. The mock extracts sentences from the numbered context without
+seeing gold answers. The same evidence gate and citation verifier run in
+both modes. To use a configured provider, set the credentials described
+below and run `.\.venv\Scripts\python.exe -m eval.run_generation_smoke --mode live`.
+Live mode transmits eligible questions and passages to the provider.
+
+Each `eval/reports/generation-smoke-*.json` includes the answers, citations,
+warnings and per-question latency in milliseconds from retrieval through
+verification, excluding index and model setup. Keep reports private for
+internal corpora.
+
+| Mock check | Passed | Rate |
+|---|---:|---:|
+| Answerable questions with verified citations | 3/3 | 1.000 |
+| Unanswerable questions with evidence-based abstention | 4/5 | 0.800 |
+
+The mock cited a reverse proxy definition when asked for the staging proxy's
+hostname. The quote passed lexical verification but did not answer the question.
+The abstention score counts empty or insufficient evidence and excludes provider
+errors and malformed or rejected answers from the success count.
+
 ## Run the API
 
 Copy the needed settings from `.env.example` into a local `.env`.
@@ -199,7 +238,7 @@ The retrieval evaluation CLI never calls an LLM.
 docker compose up --build -d --wait
 Invoke-RestMethod http://127.0.0.1:8000/health
 Invoke-RestMethod -Method Post http://127.0.0.1:8000/ingest
-$body = @{ question = "How long are audit logs retained?"; top_k = 5; mode = "hybrid_rerank" }
+$body = @{ question = "Which unit does Content-Length use?"; top_k = 5; mode = "hybrid_rerank" }
 Invoke-RestMethod -Method Post http://127.0.0.1:8000/query -ContentType application/json -Body ($body | ConvertTo-Json)
 ```
 
@@ -231,4 +270,78 @@ Use one process per local Qdrant directory. Stop the local API before running
 a dense evaluation against that directory. For offline tests, injected fakes
 replace the embedder, cross-encoder and LLM while local Qdrant remains real.
 
+### Example requests and responses
 
+These examples came from FastAPI's test client using the RFC index and
+the offline mock LLM. Timings are rounded to two decimal places.
+The first response preserves the PDF's ligature in “field”.
+
+#### Verified citation
+
+`POST /query`
+
+```json
+{
+  "question": "Which unit does Content-Length use?",
+  "top_k": 5,
+  "mode": "hybrid_rerank"
+}
+```
+
+Response
+
+```json
+{
+  "answer": "The \"Content-Length\" header \ufb01eld indicates the associated representation's data length as a decimal non-negative integer number of octets [1].",
+  "citations": [
+    {
+      "n": 1,
+      "doc_id": "rfc9110",
+      "page_start": 62,
+      "page_end": 62,
+      "quote": "The \"Content-Length\" header \ufb01eld indicates the associated representation's data length as a decimal non-negative integer number of octets.",
+      "chunk_id": "4c58566a-a105-5a0b-86e0-c49e58e836a8",
+      "section": "8.6. Content-Length"
+    }
+  ],
+  "abstained": false,
+  "warnings": [],
+  "request_id": "ddc85c65-f172-481c-b80b-127717c928da",
+  "timings": {
+    "retrieval_ms": 2564.3,
+    "generation_and_verification_ms": 42.89,
+    "total_ms": 2607.19
+  }
+}
+```
+
+#### Abstention
+
+`POST /query`
+
+```json
+{
+  "question": "What is our company's monthly CDN budget?",
+  "top_k": 5,
+  "mode": "hybrid_rerank"
+}
+```
+
+Response
+
+```json
+{
+  "answer": "I don't have enough verified evidence to answer.",
+  "citations": [],
+  "abstained": true,
+  "warnings": [
+    "below_evidence_threshold"
+  ],
+  "request_id": "7fa22140-6708-4745-a834-e1d9792c5bcc",
+  "timings": {
+    "retrieval_ms": 5821.41,
+    "generation_and_verification_ms": 0.1,
+    "total_ms": 5821.51
+  }
+}
+```
