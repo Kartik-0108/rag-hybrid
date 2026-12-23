@@ -40,7 +40,12 @@ Scores use a 0 to 1 scale. Parentheses show absolute deltas vs BM25.
 
 ## Architecture
 
-```mermaid
+![Architecture](docs/architecture.svg)
+
+<details>
+<summary>Mermaid source</summary>
+
+```text
 flowchart TD
     Docs["PDF and Markdown"] --> Ingest["Page and section extraction"]
     Ingest --> Chunks["Chunks with stable IDs and page metadata"]
@@ -63,6 +68,8 @@ flowchart TD
     Verify -->|Yes| Answer["Answer with inline citations"]
     Verify -->|No| Abstain
 ```
+
+</details>
 
 The diagram shows the default API path. The benchmark scores retrieval
 before the evidence threshold and never calls an LLM.

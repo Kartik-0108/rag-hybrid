@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1056" viewBox="0 0 960 1056"
+     role="img" aria-labelledby="title description">
+  <title id="title">Hybrid RAG architecture</title>
+  <desc id="description">FastAPI ingests PDF and Markdown documents as structure-aware chunks. Questions search BM25 and Qdrant in parallel. Reciprocal rank fusion with k equal to 60 precedes MiniLM reranking. Each of the four retrieval modes can be evaluated offline. Insufficient evidence, invalid citations or an off-topic answer cause abstention. Otherwise the API returns a verified answer with inline citations.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 9 4.5 0 9Z" fill="#42566e"/>
+    </marker>
+    <marker id="no" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 9 4.5 0 9Z" fill="#a34b12"/>
+    </marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; font-size: 18px; fill: #364961; }
+      .heading { font-size: 17px; font-weight: 700; letter-spacing: 1.8px; fill: #37516b; }
+      .label { font-size: 22px; font-weight: 700; fill: #132942; }
+      .code { font-family: Consolas, "Liberation Mono", monospace; font-size: 18px; fill: #204c80; }
+      .box { fill: #fff; stroke: #a6b9cd; stroke-width: 1.6; }
+      .search { fill: #eef4ff; stroke: #779bdb; stroke-width: 1.7; }
+      .check { fill: #ecf9f6; stroke: #389582; stroke-width: 1.7; }
+      .path, .reject { fill: none; stroke: #42566e; stroke-width: 2.3; stroke-linejoin: round; marker-end: url(#arrow); }
+      .reject { stroke: #a34b12; marker-end: url(#no); }
+      .yes, .negative { font-weight: 700; font-size: 17px; fill: #116b5b; }
+      .negative { fill: #95420d; }
+      .badge { fill: #2d589c; }
+      .letter { font-size: 17px; font-weight: 700; fill: #fff; }
+      .icon { stroke: #265289; stroke-width: 2.4; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+  </defs>
+
+  <rect width="960" height="1056" fill="#fff"/>
+  <rect x="1" y="1" width="958" height="1054" rx="18" fill="none" stroke="#d9e2ec" stroke-width="2"/>
+
+  <!-- Ingestion -->
+  <text class="heading" x="32" y="43">01   INGESTION</text>
+  <path d="M200 37H928" stroke="#d2deea" stroke-width="2"/>
+  <rect class="box" x="32" y="64" width="264" height="84" rx="12"/>
+  <path class="icon" d="M54 88h18l9 9v27H54z M72 88v10h9 M61 106h13 M61 114h10"/>
+  <text class="label" x="96" y="100">PDF / Markdown</text>
+  <text class="code" x="96" y="127">POST /ingest</text>
+  <path class="path" d="M296 106H343"/>
+  <rect class="box" x="345" y="64" width="583" height="84" rx="12"/>
+  <text class="label" x="369" y="100">Structure-aware chunks</text>
+  <text x="369" y="127">Extract pages and sections. Keep stable IDs and page ranges.</text>
+
+  <!-- The two indexes share chunk IDs. Each receives the question. -->
+  <text class="heading" x="32" y="195">02   RETRIEVAL</text>
+  <path class="path" d="M400 148V175"/>
+  <path class="path" d="M802 218V180H406"/>
+  <circle cx="400" cy="180" r="4" fill="#42566e"/>
+  <path class="path" d="M400 180V196H213V216"/>
+  <path class="path" d="M400 196H468V216"/>
+  <rect class="search" x="32" y="218" width="280" height="92" rx="12"/>
+  <rect class="search" x="328" y="218" width="280" height="92" rx="12"/>
+  <rect class="box" x="676" y="218" width="252" height="92" rx="12"/>
+  <g text-anchor="middle">
+    <circle class="badge" cx="62" cy="248" r="15"/><text class="letter" x="62" y="254">A</text>
+    <circle class="badge" cx="358" cy="248" r="15"/><text class="letter" x="358" y="254">B</text>
+    <text class="label" x="172" y="255">BM25</text>
+    <text x="172" y="284">Keyword index</text>
+    <text class="label" x="478" y="255">Qdrant dense</text>
+    <text x="468" y="284">BGE embeddings</text>
+    <text class="label" x="802" y="255">Question</text>
+    <text class="code" x="802" y="284">POST /query</text>
+  </g>
+
+
+  <path class="path" d="M172 310V334H320V356"/>
+  <path d="M468 310V334H320" stroke="#42566e" stroke-width="2.3" fill="none"/>
+  <rect class="search" x="32" y="358" width="576" height="74" rx="12"/>
+  <rect class="search" x="32" y="466" width="576" height="74" rx="12"/>
+  <path class="path" d="M320 432V464"/>
+  <g text-anchor="middle">
+    <circle class="badge" cx="62" cy="395" r="15"/><text class="letter" x="62" y="401">C</text>
+    <circle class="badge" cx="62" cy="503" r="15"/><text class="letter" x="62" y="509">D</text>
+    <text class="label" x="320" y="389">Hybrid RRF  ·  k = 60</text>
+    <text x="320" y="415">Fuse both rankings by chunk ID</text>
+    <text class="label" x="320" y="497">Cross-encoder reranking</text>
+    <text x="320" y="523">MiniLM scores the fused candidates</text>
+  </g>
+
+  <!-- The benchmark runs independently of generation. -->
+  <rect x="676" y="358" width="252" height="182" rx="12" fill="#f5f7fb" stroke="#97abc4" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <g text-anchor="middle">
+    <text class="heading" x="802" y="390">BENCHMARK A–D</text>
+    <text x="802" y="422">Page and quote ranks</text>
+    <path class="path" d="M802 432V450"/>
+    <text x="802" y="472">JSON reports and misses</text>
+    <path class="path" d="M802 482V500"/>
+    <text x="802" y="522">Markdown comparison</text>
+  </g>
+
+  <!-- Default query path and explicit abstention branches -->
+  <text class="heading" x="32" y="586">03   GENERATION</text>
+  <path d="M360 580H928" stroke="#d2deea" stroke-width="2"/>
+  <path class="path" d="M320 540V608"/>
+  <rect class="check" x="32" y="610" width="576" height="74" rx="12"/>
+  <rect class="box" x="32" y="726" width="576" height="74" rx="12"/>
+  <rect class="check" x="32" y="838" width="576" height="74" rx="12"/>
+  <g text-anchor="middle">
+    <text class="label" x="320" y="641">Evidence sufficiency gate</text>
+    <text x="320" y="667">Do the sources cover the requested facts?</text>
+    <path class="path" d="M320 684V724"/>
+    <text class="yes" x="352" y="711">Yes</text>
+    <text class="label" x="320" y="757">LLM generation</text>
+    <text x="320" y="783">Numbered sources and inline [n] citations</text>
+    <path class="path" d="M320 800V836"/>
+    <text class="label" x="320" y="869">Citation and answer relevance checks</text>
+    <text x="320" y="895">Are claims supported and on topic?</text>
+    <path class="reject" d="M608 647H802V836"/>
+    <text class="negative" x="642" y="636">No</text>
+    <path class="reject" d="M608 875H674"/>
+    <text class="negative" x="642" y="864">No</text>
+    <rect x="676" y="838" width="252" height="74" rx="12" fill="#fff6e9" stroke="#c67a37" stroke-width="1.7"/>
+    <text class="label" x="802" y="869">Abstain</text>
+    <text x="802" y="895">Return a reason code</text>
+    <path class="path" d="M320 912V958"/>
+    <text class="yes" x="417" y="942">Yes · Cited answer</text>
+    <path class="path" d="M802 912V958"/>
+  </g>
+
+  <!-- FastAPI surface -->
+  <rect x="32" y="960" width="896" height="66" rx="12" fill="#142d49"/>
+  <g style="fill:#fff">
+    <text x="57" y="1001" style="fill:#fff;font-size:22px;font-weight:700">FastAPI</text>
+    <text class="code" x="247" y="1000" style="fill:#fff">GET /health</text>
+    <text class="code" x="488" y="1000" style="fill:#fff">POST /ingest</text>
+    <text class="code" x="733" y="1000" style="fill:#fff">POST /query</text>
+  </g>
+</svg>
