@@ -1,0 +1,6 @@
+**
+!pyproject.toml
+!app/
+!app/**/*.py
+!docker/
+!docker/Dockerfile

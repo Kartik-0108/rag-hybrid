@@ -1,0 +1,23 @@
+[
+  {
+    "question": "What is the retention period for logs under LOG-17?",
+    "expected_doc": "example-operations-handbook",
+    "expected_page": 4,
+    "supporting_quote": "LOG-17 requires retaining audit logs for 90 days.",
+    "answerable": true
+  },
+  {
+    "question": "Why should the person who writes a change avoid approving it?",
+    "expected_doc": "example-operations-handbook",
+    "expected_page": 8,
+    "supporting_quote": "Independent review reduces the risk of overlooked errors.",
+    "answerable": true
+  },
+  {
+    "question": "What is the annual budget for the design team?",
+    "expected_doc": null,
+    "expected_page": null,
+    "supporting_quote": null,
+    "answerable": false
+  }
+]

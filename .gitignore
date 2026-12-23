@@ -1,0 +1,12 @@
+.venv/
+.env
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+eval/reports/*.json
+data/raw/*
+!data/raw/.gitkeep
+data/processed/
+data/models/
+data/qdrant/
