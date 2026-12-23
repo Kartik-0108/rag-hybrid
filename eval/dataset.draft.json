@@ -1,0 +1,212 @@
+[
+  {
+    "question": "What does Content-Type tell a recipient?",
+    "expected_doc": "rfc9110",
+    "expected_page": 57,
+    "supporting_quote": "The \"Content-Type\" header ﬁeld indicates the media type of the associated representation: either the representation enclosed in the message content or the selected representation, as determined by the message semantics.",
+    "answerable": true
+  },
+  {
+    "question": "What information does Content-Encoding convey?",
+    "expected_doc": "rfc9110",
+    "expected_page": 59,
+    "supporting_quote": "The \"Content-Encoding\" header ﬁeld indicates what content codings have been applied to the representation, beyond those inherent in the media type, and thus what decoding mechanisms have to be applied in order to obtain data in the media type referenced by the Content-Type header ﬁeld.",
+    "answerable": true
+  },
+  {
+    "question": "Which unit does Content-Length use?",
+    "expected_doc": "rfc9110",
+    "expected_page": 62,
+    "supporting_quote": "The \"Content-Length\" header ﬁeld indicates the associated representation's data length as a decimal non-negative integer number of octets.",
+    "answerable": true
+  },
+  {
+    "question": "What value does the ETag response field provide?",
+    "expected_doc": "rfc9110",
+    "expected_page": 68,
+    "supporting_quote": "The \"ETag\" ﬁeld in a response provides the current entity tag for the selected representation, as determined at the conclusion of handling the request.",
+    "answerable": true
+  },
+  {
+    "question": "What does Retry-After tell a user agent?",
+    "expected_doc": "rfc9110",
+    "expected_page": 89,
+    "supporting_quote": "Servers send the \"Retry-After\" header ﬁeld to indicate how long the user agent ought to wait before making a follow-up request.",
+    "answerable": true
+  },
+  {
+    "question": "What does the Accept-Ranges response field advertise?",
+    "expected_doc": "rfc9110",
+    "expected_page": 120,
+    "supporting_quote": "The \"Accept-Ranges\" ﬁeld in a response indicates whether an upstream server supports range requests for the target resource.",
+    "answerable": true
+  },
+  {
+    "question": "What time interval does the Age field estimate?",
+    "expected_doc": "rfc9111",
+    "expected_page": 19,
+    "supporting_quote": "The \"Age\" response header ﬁeld conveys the sender's estimate of the time since the response was generated or successfully validated at the origin server.",
+    "answerable": true
+  },
+  {
+    "question": "How does a max-age request directive constrain a cached response?",
+    "expected_doc": "rfc9111",
+    "expected_page": 21,
+    "supporting_quote": "The max-age request directive indicates that the client prefers a response whose age is less than or equal to the speciﬁed number of seconds.",
+    "answerable": true
+  },
+  {
+    "question": "What does max-stale permit a client to accept?",
+    "expected_doc": "rfc9111",
+    "expected_page": 21,
+    "supporting_quote": "The max-stale request directive indicates that the client will accept a response that has exceeded its freshness lifetime.",
+    "answerable": true
+  },
+  {
+    "question": "What does a client request with only-if-cached?",
+    "expected_doc": "rfc9111",
+    "expected_page": 22,
+    "supporting_quote": "The only-if-cached request directive indicates that the client only wishes to obtain a stored response.",
+    "answerable": true
+  },
+  {
+    "question": "What makes a request method essentially read-only?",
+    "expected_doc": "rfc9110",
+    "expected_page": 72,
+    "supporting_quote": "Request methods are considered \"safe\" if their deﬁned semantics are essentially read-only; i.e., the client does not request, and does not expect, any state change on the origin server as a result of applying a safe method to a target resource.",
+    "answerable": true
+  },
+  {
+    "question": "When can repeating an identical request have the same intended effect?",
+    "expected_doc": "rfc9110",
+    "expected_page": 73,
+    "supporting_quote": "A request method is considered \"idempotent\" if the intended eﬀect on the server of multiple identical requests with that method is the same as the eﬀect for a single such request.",
+    "answerable": true
+  },
+  {
+    "question": "What relationship is removed when a resource is deleted?",
+    "expected_doc": "rfc9110",
+    "expected_page": 79,
+    "supporting_quote": "The DELETE method requests that the origin server remove the association between the target resource and its current functionality.",
+    "answerable": true
+  },
+  {
+    "question": "How can a client discover communication capabilities for a resource?",
+    "expected_doc": "rfc9110",
+    "expected_page": 81,
+    "supporting_quote": "The OPTIONS method requests information about the communication options available for the target resource, at either the origin server or an intervening intermediary.",
+    "answerable": true
+  },
+  {
+    "question": "How can the server select a representation using client preferences?",
+    "expected_doc": "rfc9110",
+    "expected_page": 97,
+    "supporting_quote": "When content negotiation preferences are sent by the user agent in a request to encourage an algorithm located at the server to select the preferred representation, it is called \"proactive negotiation\" (a.k.a., \"server-driven negotiation\").",
+    "answerable": true
+  },
+  {
+    "question": "When can a stored response still be considered fresh?",
+    "expected_doc": "rfc9111",
+    "expected_page": 12,
+    "supporting_quote": "A \"fresh\" response is one whose age has not yet exceeded its freshness lifetime.",
+    "answerable": true
+  },
+  {
+    "question": "How can a cache estimate freshness if no explicit expiry is provided?",
+    "expected_doc": "rfc9111",
+    "expected_page": 13,
+    "supporting_quote": "Since origin servers do not always provide explicit expiration times, a cache assign a heuristic expiration time when an explicit time is not speciﬁed, employing algorithms that use other ﬁeld values (such as the Last-Modiﬁed time) to estimate a plausible expiration time.",
+    "answerable": true
+  },
+  {
+    "question": "How can a cache check whether it can reuse a stored response?",
+    "expected_doc": "rfc9111",
+    "expected_page": 15,
+    "supporting_quote": "When a cache has one or more stored responses for a requested URI, but cannot serve any of them (e.g., because they are not fresh, or one cannot be chosen; see Section 4.1), it can use the conditional request mechanism ( ) in the forwarded request to give the next inbound server an opportunity to choose a valid stored response to use, updating the stored metadata in the process, or to replace the stored response(s) with a new response.",
+    "answerable": true
+  },
+  {
+    "question": "Why might a successful write require removing cached entries?",
+    "expected_doc": "rfc9111",
+    "expected_page": 19,
+    "supporting_quote": "Because unsafe request methods ( ) such as PUT, POST, or DELETE have the potential for changing state on the origin server, intervening caches are required to invalidate stored responses to keep their contents up to date.",
+    "answerable": true
+  },
+  {
+    "question": "How can a server restrict a response to a single user's cache?",
+    "expected_doc": "rfc9111",
+    "expected_page": 24,
+    "supporting_quote": "The unqualiﬁed private response directive indicates that a shared cache store the response (i.e., the response is intended for a single user).",
+    "answerable": true
+  },
+  {
+    "question": "How do Accept-Language and Accept-Charset express different user preferences?",
+    "expected_doc": "rfc9110",
+    "expected_page": 104,
+    "supporting_quote": "The \"Accept-Language\" header ﬁeld can be used by user agents to indicate the set of natural languages that are preferred in the response.",
+    "answerable": true
+  },
+  {
+    "question": "How does PUT differ from POST in what the server should do with the content?",
+    "expected_doc": "rfc9110",
+    "expected_page": 77,
+    "supporting_quote": "The PUT method requests that the state of the target resource be created or replaced with the state deﬁned by the representation enclosed in the request message content.",
+    "answerable": true
+  },
+  {
+    "question": "Who selects a representation in reactive versus proactive negotiation?",
+    "expected_doc": "rfc9110",
+    "expected_page": 98,
+    "supporting_quote": "With \"reactive negotiation\" (a.k.a., \"agent-driven negotiation\"), selection of content (regardless of the status code) is performed by the user agent after receiving an initial response.",
+    "answerable": true
+  },
+  {
+    "question": "How do min-fresh and the Age header describe different aspects of freshness?",
+    "expected_doc": "rfc9111",
+    "expected_page": 21,
+    "supporting_quote": "The min-fresh request directive indicates that the client prefers a response whose freshness lifetime is no less than its current age plus the speciﬁed time in seconds.",
+    "answerable": true
+  },
+  {
+    "question": "How do must-understand and private restrict which caches can store a response?",
+    "expected_doc": "rfc9111",
+    "expected_page": 23,
+    "supporting_quote": "The must-understand response directive limits caching of the response to a cache that understands and conforms to the requirements for that response's status code.",
+    "answerable": true
+  },
+  {
+    "question": "What is our company's monthly CDN budget?",
+    "expected_doc": null,
+    "expected_page": null,
+    "supporting_quote": null,
+    "answerable": false
+  },
+  {
+    "question": "Which employee approved our most recent proxy upgrade?",
+    "expected_doc": null,
+    "expected_page": null,
+    "supporting_quote": null,
+    "answerable": false
+  },
+  {
+    "question": "What cache hit rate did our production cluster achieve last week?",
+    "expected_doc": null,
+    "expected_page": null,
+    "supporting_quote": null,
+    "answerable": false
+  },
+  {
+    "question": "What is the hostname of our staging reverse proxy?",
+    "expected_doc": null,
+    "expected_page": null,
+    "supporting_quote": null,
+    "answerable": false
+  },
+  {
+    "question": "When does our vendor's support contract expire?",
+    "expected_doc": null,
+    "expected_page": null,
+    "supporting_quote": null,
+    "answerable": false
+  }
+]
