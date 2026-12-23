@@ -231,6 +231,34 @@ hostname. The quote passed lexical verification but did not answer the question.
 The abstention score counts empty or insufficient evidence and excludes provider
 errors and malformed or rejected answers from the success count.
 
+## Chat in the browser
+
+Run `docker compose up --build -d --wait` and open [Folio](http://localhost:8000/).
+FastAPI serves the HTML, CSS and JavaScript directly. The sidebar lists
+documents from the current index. For a fresh Docker volume with files
+already in `data/raw/`, run the following once and refresh the list.
+
+```powershell
+Invoke-RestMethod -Method Post http://localhost:8000/ingest
+```
+
+Drop a PDF or Markdown file on the sidebar or use **browse**. Each upload
+uses `POST /upload` (multipart field `file`, .pdf or .md, up to 25 MiB).
+Files are added to the corpus and reindexed before the list updates.
+`GET /documents` returns the document ID, title and chunk count.
+
+Select a retrieval mode, then ask a question or use a starter. Click a
+numbered citation to inspect its source, page, section and quote. Amber
+banners show the reason for an abstention. **New chat** clears the visible
+thread. Each request is independent and documents stay indexed.
+
+The browser sends `allow_excerpt: true`. When the selected provider lacks
+a key or model, the app tries to quote a matching sentence from the
+retrieved passages and labels the result **Local excerpt**. It still checks
+evidence, citations and relevance. Direct API requests keep the default
+provider behavior unless they opt in. With a configured provider, eligible
+queries and retrieved passages go to that provider.
+
 ## Run the API
 
 Copy the needed settings from `.env.example` into a local `.env`.

@@ -1,6 +1,7 @@
 import re
 from hashlib import sha256
 from pathlib import Path
+from typing import TypedDict
 from tempfile import TemporaryDirectory
 from threading import Lock
 
@@ -14,6 +15,12 @@ from app.retrieval.dense import connect
 from app.retrieval.hybrid import RerankedRetriever, Reranker
 from app.retrieval.interfaces import Embedder
 from app.retrieval.pipeline import Mode, RetrievalPipeline
+
+
+class DocumentInfo(TypedDict):
+    doc_id: str
+    title: str
+    chunk_count: int
 
 
 class Index:
@@ -46,9 +53,26 @@ class Index:
             self.client = connect(self.config)
         pipeline = RetrievalPipeline(
             self.config, chunks, sha256(path.read_bytes()).hexdigest(),
-            self.client, self.embedder, self.reranker,
+            self.client, self.embedder, self.reranker, reuse_index=True,
         )
         return pipeline, len(chunks)
+
+    def documents(self) -> list[DocumentInfo]:
+        with self.lock:
+            if self.pipeline is not None:
+                chunks = self.pipeline.bm25.chunks.values()
+            elif self.config.chunks_path.exists():
+                chunks = read_chunks(self.config.chunks_path)
+            else:
+                return []
+            docs: dict[str, DocumentInfo] = {}
+            for chunk in chunks:
+                if chunk.doc_id not in docs:
+                    docs[chunk.doc_id] = DocumentInfo(
+                        doc_id=chunk.doc_id, title=chunk.title, chunk_count=0
+                    )
+                docs[chunk.doc_id]["chunk_count"] += 1
+            return sorted(docs.values(), key=lambda doc: doc["title"].casefold())
 
     def rebuild(self, files: list[UploadFile]) -> int:
         with self.lock:
@@ -62,6 +86,8 @@ class Index:
                     name = upload.filename or ""
                     if not re.fullmatch(r"[\w -][\w .-]{0,180}\.(pdf|md|markdown)", name, re.I):
                         raise ValueError("Invalid upload name")
+                    if re.match(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *\.", name, re.I) or name != name.strip():
+                        raise ValueError("Invalid upload name")
                     dest = raw / name
                     with dest.open("xb") as stream:
                         created.append(dest)
@@ -69,7 +95,11 @@ class Index:
                             remaining -= len(block)
                             if remaining < 0:
                                 raise ValueError("Upload too large")
+                            if dest.suffix.lower() != ".pdf" and b"\x00" in block:
+                                raise ValueError("Binary Markdown file")
                             stream.write(block)
+                        if stream.tell() == 0:
+                            raise ValueError("Empty document")
                 with TemporaryDirectory(dir=output.parent) as work:
                     pending = Path(work) / "chunks.jsonl"
                     ingest(raw, pending)

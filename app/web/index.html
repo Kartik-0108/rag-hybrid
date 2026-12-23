@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Folio · Document chat</title>
+<link rel="stylesheet" href="/static/styles.css">
+<script defer src="/static/app.js"></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="mark" viewBox="0 0 36 36"><path d="M2 9q8 0 14 6v17q-5-6-14-6zM34 9q-8 0-14 6v17q5-6 14-6zM18 13Q11 7 17 1q7 5 1 12" fill="currentColor"/></symbol>
+<symbol id="file" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7zM14 2v6h5M9 12h6m-6 4h6"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+</svg>
+<div id="shade" hidden></div>
+<aside id="library" aria-label="Document library">
+<div class="brand"><svg><use href="#mark"/></svg>Folio<button class="mobile" id="hide" aria-label="Close library"><svg><use href="#close"/></svg></button></div>
+<label class="caption" for="mode">Retrieval mode</label>
+<select id="mode"><option value="hybrid_rerank">Hybrid + Rerank</option><option value="hybrid">Hybrid RRF</option><option value="dense">Dense</option><option value="bm25">BM25</option></select>
+<div class="divider"></div>
+<div class="libtitle">Documents <span id="count">0</span><button id="refresh" aria-label="Refresh documents" title="Refresh documents"><svg><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button></div>
+<button id="drop">
+<svg><path d="M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6"/></svg>
+<strong>Drop files or <u>browse</u></strong><small>PDF or Markdown · 25 MiB max</small></button>
+<input id="picker" hidden type="file" accept=".pdf,.md" multiple>
+<div id="status" role="status"></div>
+<div id="docs"></div>
+<footer><span class="dot"></span><span id="connection">Connecting…</span><a href="/docs" target="_blank" rel="noopener">API docs ↗</a></footer>
+</aside>
+<main>
+<header><button id="menu" class="mobile" aria-label="Open library"><svg><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+<svg><path d="M4 4h16v13H9l-5 4zM8 9h8m-8 4h5"/></svg>Document chat
+<button id="new"><svg><path d="M5 12h14M12 5v14"/></svg>New chat</button></header>
+<div id="scroll">
+<section id="intro">
+<svg class="hero" viewBox="0 0 280 154" aria-hidden="true">
+<ellipse cx="141" cy="135" rx="111" ry="8" fill="#ebe9dd"/>
+<g stroke="#204f41" stroke-linejoin="round" stroke-linecap="round" stroke-width="2">
+<g fill="#80a682">
+<path d="M80 105Q21 83 29 47Q59 57 80 105M82 93Q51 47 75 26Q89 50 82 93"/>
+<path d="M202 101Q205 51 247 35Q249 69 202 101M213 105Q233 78 265 79Q252 101 213 105" fill="#487961"/>
+<path fill="none" d="m40 63 41 46M74 45l7 57m151-48-34 54m50-22-39 19"/>
+</g>
+<path d="M139 96Q106 73 52 74l-20 44 99 18q9 6 18 0l99-18-20-44q-55 0-89 22Z" fill="#165440"/>
+<path d="M140 91Q106 66 56 68l-17 45 101 19 101-19-17-45q-56-2-84 23Z" fill="#f0cd7b"/>
+<path d="M140 82Q111 59 59 61L45 107q57 2 95 23 34-20 95-23l-14-46q-49-3-81 21Z" fill="#fff5db"/>
+<path d="M140 79Q108 51 67 46L54 100q47 4 86 30 39-26 86-30l-13-54q-41 5-73 33Z" fill="#fffdf4"/>
+<path d="M140 79v51" fill="none"/>
+<path stroke="#a5a08a" stroke-width="1.4" fill="none" d="M76 64q27 5 51 22M74 73q27 5 51 22M72 82q21 4 36 14M154 86q24-17 50-22M154 95q24-17 52-22M154 104q16-11 33-16"/>
+<path d="M167 114q8-6 15-8l4 26-9-4-7 9Z" fill="#e8a83c"/>
+<path d="M140 9q1 24 21 26-20 2-21 25-2-23-21-25 19-2 21-26Z" fill="#f2bd56"/>
+<path d="M182 19v16m-8-8h16M104 35v12m-6-6h12M23 97v10m-5-5h10"/>
+</g></svg>
+<h1>Ask your documents</h1>
+<p>Get answers with citations you can trace back to the source.</p>
+<div id="starters"></div>
+</section>
+<div id="thread" aria-live="polite"></div>
+</div>
+<div class="bottom"><form id="composer">
+<textarea id="question" aria-label="Question" placeholder="Ask a question about your documents…" rows="1" maxlength="4000" required></textarea>
+<button id="send" aria-label="Send question"><svg><path d="M12 20V4M5 11l7-7 7 7"/></svg></button>
+</form><small id="hint">Enter to send · Shift + Enter for a new line</small></div>
+</main>
+<aside id="sources" hidden aria-label="Sources"><div class="libtitle">Sources<button id="dismiss" aria-label="Close sources"><svg><use href="#close"/></svg></button></div><div id="cards"></div></aside>
+</body></html>
