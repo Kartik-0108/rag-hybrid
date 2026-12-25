@@ -1,9 +1,9 @@
 "use strict";
+
 const $ = id => document.getElementById(id);
 const box = $("question"), thread = $("thread"), scrollArea = $("scroll");
-let current = null, activeChip = null, uploading = false;
-let library = [];
 const selected = new Set();
+let library = [], uploading = false, current = null, questionOffset = 0;
 
 function element(tag, text, cls) {
   const node = document.createElement(tag);
@@ -11,18 +11,23 @@ function element(tag, text, cls) {
   if (cls) node.className = cls;
   return node;
 }
+
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   const use = document.createElementNS(svg.namespaceURI, "use");
-  svg.setAttribute("viewBox", name === "mark" ? "0 0 36 36" : "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
-  use.setAttribute("href", "#" + name);
+  use.setAttribute("href", "#i-" + name);
   svg.append(use);
   return svg;
 }
-document.querySelectorAll("svg:not([width]):not([viewBox])").forEach(svg => {
-  svg.setAttribute("viewBox", svg.closest(".brand") && !svg.closest("button") ? "0 0 36 36" : "0 0 24 24");
-});
+
+function action(name, text, run, cls = "") {
+  const button = element("button", text, cls);
+  button.type = "button";
+  button.prepend(icon(name));
+  button.onclick = run;
+  return button;
+}
 
 async function request(url, options) {
   const response = await fetch(url, options);
@@ -33,46 +38,151 @@ async function request(url, options) {
   return response.json();
 }
 
-function documentButton(doc, cls) {
-  const row = element("button", undefined, cls);
+function theme(dark) {
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("theme").setAttribute("aria-pressed", String(dark));
+  $("theme").title = dark ? "Switch to light mode" : "Switch to dark mode";
+}
+theme(document.documentElement.dataset.theme === "dark");
+$("theme").onclick = () => {
+  theme(document.documentElement.dataset.theme !== "dark");
+  try { localStorage.setItem("folio.theme", document.documentElement.dataset.theme); } catch {}
+};
+
+// Each side pane can dock independently on wide screens.
+const narrow = matchMedia("(max-width: 920px)");
+const overlaySources = matchMedia("(max-width: 1199px)");
+let sourceAnswer = null, sourceChip = null;
+function syncPanels() {
+  $("menu").hidden = !$("library").hidden;
+  $("mini-new").hidden = !$("library").hidden;
+  $("menu").setAttribute("aria-expanded", String(!$("library").hidden));
+  $("toggle-sources").setAttribute("aria-expanded", String(!$("sources").hidden));
+  const left = narrow.matches && !$("library").hidden;
+  const right = overlaySources.matches && !$("sources").hidden;
+  $("shade").hidden = !(left || right);
+  document.querySelector("main").inert = left || right;
+  $("library").inert = right;
+}
+function showLibrary(visible) {
+  if (visible && overlaySources.matches) closeSources();
+  $("library").hidden = !visible;
+  syncPanels();
+  $(visible ? "hide" : "menu").focus();
+}
+function closeSources() {
+  $("sources").hidden = true;
+  sourceChip?.classList.remove("active");
+  syncPanels();
+}
+function dismiss() {
+  if (!$("sources").hidden) {
+    closeSources();
+    (sourceChip?.isConnected ? sourceChip : $("toggle-sources")).focus({preventScroll:true});
+  } else if (narrow.matches) showLibrary(false);
+}
+function layout() {
+  if (overlaySources.matches) closeSources();
+  $("library").hidden = narrow.matches;
+  syncPanels();
+}
+layout();
+narrow.onchange = overlaySources.onchange = layout;
+$("dismiss").onclick = $("shade").onclick = dismiss;
+$("hide").onclick = () => showLibrary(false);
+$("menu").onclick = () => showLibrary(true);
+$("scope").onclick = () => {
+  showLibrary(true);
+  ($("docs").querySelector("input:checked, input") || $("drop")).focus();
+};
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !$("compare").open) dismiss();
+});
+
+function pageLabel(c) {
+  return c.page_start === c.page_end ? "Page " + c.page_start : "Pages " + c.page_start + "–" + c.page_end;
+}
+function badge(text) {
+  const node = element("span", text, "badge");
+  node.prepend(icon("check"));
+  return node;
+}
+function showSources(data, number, chip) {
+  if (narrow.matches) $("library").hidden = true;
+  sourceChip?.classList.remove("active");
+  sourceChip = chip;
+  sourceChip?.classList.add("active");
+  sourceAnswer = data;
+  $("sources").hidden = false;
+  syncPanels();
+  $("cards").replaceChildren();
+  let target;
+  for (const c of data?.citations || []) {
+    const card = element("section", undefined, "source");
+    card.tabIndex = -1;
+    const title = element("h3", c.doc_id);
+    title.prepend(element("span", "[" + c.n + "]"));
+    const quote = element("blockquote");
+    quote.append(element("mark", c.quote));
+    card.append(title, element("p", [c.section, pageLabel(c)].filter(Boolean).join(" · ")),
+      data.citation_valid ? badge("Citation verified") : element("small", "Unverified"), quote);
+    if (c.n === number) {
+      card.classList.add("selected");
+      target = card;
+    }
+    $("cards").append(card);
+  }
+  if (!data?.citations.length) {
+    const empty = element("div", undefined, "empty");
+    empty.append(icon("file"), element("h3", "No sources yet"),
+      element("p", "Select a numbered citation in an answer to see its page and supporting passage."));
+    $("cards").append(empty);
+  }
+  (target || $("dismiss")).focus({preventScroll:true});
+  if (target) target.scrollIntoView({block:"nearest"});
+}
+$("toggle-sources").onclick = () => {
+  if (!$("sources").hidden) return dismiss();
+  showSources(sourceAnswer);
+};
+
+// Document selection drives both the request scope and the suggested prompts.
+function activeDocs() {
+  return library.filter(d => !selected.size || selected.has(d.doc_id));
+}
+function docButton(doc) {
+  const row = action("file", "", () => {
+    if (selected.size && !selected.has(doc.doc_id)) return showLibrary(true);
+    ask("Summarize the document", [doc]);
+  }, "doc");
   row.title = "Summarize " + doc.title + " (" + doc.doc_id + ")";
   row.setAttribute("aria-label", row.title);
-  const detail = element("span", doc.title);
-  detail.append(element("small", doc.chunk_count.toLocaleString() +
-    (doc.chunk_count === 1 ? " chunk" : " chunks") + "  ·  Summarize"));
-  row.append(icon("file"), detail, icon("arrow"));
-  row.onclick = () => {
-    if (selected.size && !selected.has(doc.doc_id)) {
-      $("scope-info").textContent = "Select this document in the library first.";
-      return;
-    }
-    ask("Summarize the document", doc);
-  };
+  const detail = element("span");
+  detail.append(element("strong", doc.title),
+    element("small", doc.chunk_count.toLocaleString() + (doc.chunk_count === 1 ? " chunk" : " chunks")));
+  row.append(detail);
   return row;
 }
-
 function updateScope() {
   const all = !selected.size;
   $("all-docs").checked = all;
-  $("all-docs").disabled = all;
-  const active = library.filter(doc => all || selected.has(doc.doc_id));
-  for (const row of $("docs").querySelectorAll(".scope-row")) {
+  for (const row of $("docs").children) {
     const input = row.querySelector("input");
+    if (!input) continue;
     input.checked = selected.has(input.value);
     row.querySelector("button").disabled = !all && !input.checked;
   }
-  $("scope-info").hidden = all;
-  $("scope-info").textContent = active.length === 1
-    ? "Searching only " + active[0].title
-    : "Searching " + active.length + " selected documents";
-  starters(active);
+  const docs = activeDocs();
+  $("scope-label").textContent = all ? "All documents" :
+    docs.length === 1 ? docs[0].title : docs.length + " documents";
+  $("scope").title = all ? "Change document selection" : docs.map(d => d.title).join(", ");
+  questionOffset = 0;
+  welcome(docs);
 }
-
 $("all-docs").onchange = () => {
   selected.clear();
   updateScope();
 };
-
 function scopeRow(doc) {
   const row = element("div", undefined, "scope-row");
   const input = element("input");
@@ -84,64 +194,98 @@ function scopeRow(doc) {
     else selected.delete(doc.doc_id);
     updateScope();
   };
-  row.append(input, documentButton(doc, "doc"));
+  row.append(docButton(doc), input);
   return row;
 }
 
-function starters(docs) {
-  $("starters").replaceChildren();
-  const actions = [
-    ["file", "Summarize", "Get key points from a document", () => ask("Summarize the document")],
-    ["chat", "Ask a question", "Find a detail in your library", () => box.focus()],
-    ["upload", "Add a document", "Upload a PDF or Markdown file", () => $("picker").click()]
-  ];
-  if (docs.some(d => d.doc_id === "rfc9110")) {
-    actions[1] = ["chat", "Ask a question", "Which unit does Content-Length use?",
-      () => ask("Which unit does Content-Length use?")];
+function welcome(docs) {
+  const quick = $("quick-actions");
+  quick.replaceChildren();
+  $("suggestions").hidden = !docs.length;
+  if (!docs.length) {
+    $("subtitle").textContent = "Upload a PDF or Markdown file to start exploring.";
+    quick.append(action("upload", "Add a document", () => $("picker").click()));
+    return;
   }
-  for (const [name, title, label, action] of docs.length ? actions : actions.slice(-1)) {
-    const button = element("button");
-    button.append(icon(name), icon("arrow"), element("strong", title), element("span", label));
-    button.onclick = action;
-    $("starters").append(button);
+  $("subtitle").textContent = selected.size
+    ? "Answers will use only " + (docs.length === 1 ? "your selected document." : "the " + docs.length + " selected documents.")
+    : "Explore your library with answers and verifiable citations.";
+  const topic = docs.length === 1 ? docs[0].title : "the selected documents";
+  quick.append(action("spark", "Summarize", () => ask("Summarize the document")),
+    action("idea", "Key concepts", () => ask("What are the key concepts in " + topic + "?")));
+  if (docs.length > 1) quick.append(action("compare", "Compare docs", () => compare(docs)));
+
+  const prompts = docs.map(doc => {
+    if (doc.doc_id === "rfc9110") return ["What does the Content-Type header tell a recipient?",
+      "Which unit does Content-Length use?", "What does Retry-After tell a user agent?"];
+    if (doc.doc_id === "rfc9111") return ["How does HTTP caching improve performance?",
+      "When is a cached response considered fresh?", "What is a shared cache?"];
+    if (/AWS Certified Developer/i.test(doc.title)) return ["How does AWS Lambda handle asynchronous retries?",
+      "How does DynamoDB use partition keys?", "How do I test Lambda functions locally?"];
+    return ["Summarize " + doc.title, "What is the main purpose of " + doc.title + "?",
+      "What examples does " + doc.title + " include?"];
+  });
+  const questions = [0,1,2].flatMap(i => prompts.map(group => group[i]));
+  $("shuffle").hidden = questions.length < 4;
+  $("shuffle").onclick = () => {
+    questionOffset = (questionOffset + 3) % questions.length;
+    showQuestions();
+  };
+  function showQuestions() {
+    $("starters").replaceChildren();
+    for (const text of questions.slice(questionOffset, questionOffset + 3)) {
+      const btn = action("chat", text, () => ask(text));
+      btn.append(icon("arrow"));
+      $("starters").append(btn);
+    }
   }
+  showQuestions();
 }
+
+function compare(docs) {
+  for (const id of ["first", "second"]) {
+    $(id).replaceChildren(...docs.map(d => new Option(d.title, d.doc_id)));
+  }
+  $("second").selectedIndex = 1;
+  $("pair").onchange = () => {
+    $("pair").querySelector(".primary").disabled = $("first").value === $("second").value;
+  };
+  $("pair").onchange();
+  $("pair").onsubmit = e => {
+    e.preventDefault();
+    const pair = [$("first"), $("second")].map(s => docs[s.selectedIndex]);
+    $("compare").close();
+    ask("Summarize the document", pair);
+  };
+  $("compare").showModal();
+}
+$("cancel-pair").onclick = () => $("compare").close();
 
 async function refresh() {
   try {
-    const docs = await request("/documents");
-    library = docs;
+    library = await request("/documents");
     for (const id of selected) {
-      if (!docs.some(doc => doc.doc_id === id)) selected.delete(id);
+      if (!library.some(doc => doc.doc_id === id)) selected.delete(id);
     }
-    $("count").textContent = docs.length;
-    $("docs").replaceChildren();
-    for (const doc of docs) {
-      $("docs").append(scopeRow(doc));
-    }
-    if (!docs.length) $("docs").append(element("small", "No documents indexed yet."));
+    $("count").textContent = library.length;
+    $("docs").replaceChildren(...library.map(scopeRow));
+    if (!library.length) $("docs").append(element("small", "No documents indexed yet."));
     updateScope();
     $("connection").textContent = "Connected";
-    document.querySelector(".dot").style.background = "";
-  } catch (err) {
+    $("connection").className = "online";
+  } catch {
     $("connection").textContent = "Disconnected";
-    document.querySelector(".dot").style.background = "#b04e28";
-    $("docs").textContent = "Could not load documents. Try refreshing.";
+    $("connection").className = "";
+    $("status").textContent = "Could not load documents. Try refreshing.";
   }
 }
 $("refresh").onclick = refresh;
-$("drop").querySelector("svg").id = "upload";
-document.querySelector("header > svg").id = "chat";
-const quick = element("button", "Summarize", "quick");
-quick.type = "button";
-quick.prepend(icon("file"));
-quick.onclick = () => ask("Summarize the document");
-$("composer").prepend(quick);
+$("attach").onclick = () => $("picker").click();
 refresh();
 
 async function upload(files) {
   if (uploading || !files.length) return;
-  uploading = $("drop").disabled = true;
+  uploading = $("attach").disabled = $("drop").disabled = true;
   const status = $("status");
   const failures = [];
   try {
@@ -158,7 +302,7 @@ async function upload(files) {
     await refresh();
     status.textContent = failures.join(" ") || "Indexed and ready to search.";
   } finally {
-    uploading = $("drop").disabled = false;
+    uploading = $("attach").disabled = $("drop").disabled = false;
   }
 }
 $("drop").onclick = () => $("picker").click();
@@ -174,179 +318,174 @@ $("drop").ondrop = e => {
   upload(Array.from(e.dataTransfer.files));
 };
 
-function closePanels() {
-  $("sources").hidden = $("shade").hidden = true;
-  $("library").classList.remove("open");
-  activeChip?.classList.remove("active");
-  activeChip?.focus({preventScroll:true});
-  activeChip = null;
-}
-$("dismiss").onclick = $("hide").onclick = $("shade").onclick = closePanels;
-$("menu").onclick = () => {
-  closePanels();
-  $("library").classList.add("open");
-  $("shade").hidden = false;
-  $("hide").focus();
-};
-document.addEventListener("keydown", e => { if (e.key === "Escape") closePanels(); });
 
-function showSource(result, number, chip) {
-  activeChip?.classList.remove("active");
-  activeChip = chip;
-  chip.classList.add("active");
-  $("sources").hidden = false;
-  $("cards").replaceChildren();
-  let selected;
-  for (const c of result.citations) {
-    const card = element("section", undefined, "card");
-    card.tabIndex = -1;
-    const page = c.page_start === c.page_end ? "Page " + c.page_start : "Pages " + c.page_start + "–" + c.page_end;
-    card.append(element("strong", "[" + c.n + "] " + c.doc_id),
-      element("p", c.section + " · " + page),
-      element("span", result.citation_valid ? "✓ Citation verified" : "Unverified", "tag"),
-      element("p", c.quote));
-    $("cards").append(card);
-    if (c.n === number) selected = card;
+function developerDetails(data, job, body) {
+  const details = element("details");
+  const summary = element("summary", "Developer details");
+  summary.prepend(icon("dev"));
+  summary.append(icon("down"));
+  const list = element("dl");
+  function field(key, value) {
+    list.append(element("dt", key), element("dd", String(value)));
   }
-  selected.focus();
-  selected.scrollIntoView({block:"nearest"});
-}
-
-function render(article, data, mode) {
-  const meta = element("div", undefined, "meta");
-  const ms = data.timings.total_ms;
-  meta.append(icon("mark"), "Folio");
-  if (!data.greeting && !data.document_choices?.length) {
-    meta.append(element("small", data.summary_title ? "Document highlights" : mode),
-      element("small", ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(1) + " s"));
-    if (data.local_excerpt && !data.summary_title) meta.append(element("small", "Local excerpt"));
-  }
-  article.replaceChildren(meta);
-  if (data.summary_title) article.append(element("h2", data.summary_title));
-  if (data.abstained || data.warnings?.length) {
-    const banner = element("div", undefined, "warning");
-    const help = {
-      provider_timeout: "The answer service took too long to respond.",
-      provider_connection_failed: "Folio couldn’t connect to the answer service.",
-      provider_http_503: "The answer service is temporarily unavailable.",
-      provider_http_429: "The provider’s request limit was reached.",
-      provider_http_401: "Check the API key for your configured provider.",
-      provider_http_403: "Check the API key and model permissions.",
-      provider_http_404: "Check the configured model and provider URL.",
-      generation_unavailable: "The answer service is unavailable. Try again in a moment.",
-      below_evidence_threshold: "Try a specific topic or use Summarize to explore a document.",
-      off_topic_answer: "Try naming the topic or adding a detail from the document.",
-      insufficient_evidence: "Try a more specific question or check the document has readable text."
-    };
-    const reason = data.warnings.find(code => code.startsWith("provider_"));
-    const fallback = data.local_excerpt && !data.abstained;
-    const message = help[reason] || help[data.warnings[0]] ||
-      "I couldn’t verify the sources. Try rephrasing your question.";
-    banner.append(element("strong", fallback ? "Related passage from your document" : "No verified answer"),
-      element("div", message + (fallback ? " Showing a verified excerpt instead." : "")));
-    const details = element("details");
-    details.append(element("summary", "Technical details"), data.warnings.join(", "));
-    banner.append(details);
-    article.append(banner);
-    if (data.abstained) return;
-  }
-  const reply = element("div", undefined, "reply");
-  const highlights = data.summary_title ? element("ul") : null;
-  if (highlights) reply.append(highlights);
-  for (const line of highlights ? data.answer.split("\n") : [data.answer]) {
-    const target = highlights ? element("li") : reply;
-    if (highlights) highlights.append(target);
-    appendCitations(target, line, data);
-  }
-  article.append(reply);
-  appendActions(article, data);
-}
-
-function appendCitations(reply, line, data) {
-  for (const piece of line.split(/(\[\d+\])/)) {
-    const n = Number(piece.slice(1, -1));
-    if (!/^\[\d+\]$/.test(piece) || !data.citations.some(c => c.n === n)) {
-      reply.append(piece);
-      continue;
-    }
-    const chip = element("button", piece, "chip");
-    chip.setAttribute("aria-label", "Open source " + n);
-    chip.onclick = () => showSource(data, n, chip);
-    reply.append(chip);
-  }
-}
-
-function appendActions(article, data) {
-  if (data.document_choices?.length) {
-    for (const doc of data.document_choices) article.append(documentButton(doc, "choice"));
-    return;
+  field("Mode", data.greeting ? "Greeting" : data.summary_title || data.document_choices?.length
+    ? "Document highlights" : job.mode);
+  field("Scope", body.summary_doc_id || body.doc_ids?.join(", ") || "All documents");
+  const timings = data.timings ?? data.timings_ms ?? {};
+  for (const [name, ms] of Object.entries(typeof timings === "number" ? {total_ms: timings} : timings)) {
+    if (typeof ms === "number") field(name.replace(/_ms$/, "").replaceAll("_", " "), ms.toFixed(1) + " ms");
   }
   if (data.citations.length) {
-    const actions = element("div", undefined, "actions");
-    const sources = element("button", data.citations.length + (data.citations.length === 1 ? " source" : " sources"));
-    sources.prepend(icon("file"));
-    sources.onclick = () => article.querySelector(".chip").click();
-    const copy = element("button", "Copy answer");
-    copy.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(data.answer + "\n\n" + data.citations.map(c =>
-          "[" + c.n + "] " + c.doc_id + ", p. " + c.page_start +
-          (c.page_end === c.page_start ? "" : "–" + c.page_end)).join("\n"));
-        copy.textContent = "Copied";
-      } catch { copy.textContent = "Select text to copy"; }
-      setTimeout(() => copy.textContent = "Copy answer", 2000);
-    };
-    actions.append(sources, copy);
-    article.append(actions);
+    field("Cited chunks", data.citations.map(c => "[" + c.n + "] " + c.chunk_id).join("\n"));
+    if (data.answer_relevant != null) field("Answer relevant", data.answer_relevant ? "Yes" : "No");
   }
+  field("Warnings", data.warnings.join(", ") || "None");
+  field("Request ID", data.request_id);
+  details.append(summary, list);
+  return details;
+}
+
+function notice(data) {
+  const banner = element("div", undefined, "warning");
+  const help = {
+    provider_timeout: "The answer service took too long to respond.",
+    provider_connection_failed: "Folio couldn’t connect to the answer service.",
+    provider_http_503: "The answer service is temporarily unavailable.",
+    provider_http_429: "The provider’s request limit was reached.",
+    provider_http_401: "Check the API key for your configured provider.",
+    provider_http_403: "Check the API key and model permissions.",
+    provider_http_404: "Check the configured model and provider URL.",
+    generation_unavailable: "The answer service is unavailable. Please retry.",
+    below_evidence_threshold: "Try a more specific topic or summarize a document.",
+    off_topic_answer: "Try naming the topic or adding a detail from the document.",
+    empty_context: "Check your document selection and try again.",
+    insufficient_evidence: "Try a more specific question or check the document has readable text."
+  };
+  const message = [...data.warnings].reverse().map(key => help[key]).find(Boolean);
+  banner.append(element("strong", data.abstained ? "Abstained" : "Related passage"),
+    element("div", message || "I couldn’t verify an answer from the selected sources."));
+  return banner;
+}
+
+async function copyAnswer(button, data) {
+  const sources = data.citations.map(c => "[" + c.n + "] " + c.doc_id + " · " + pageLabel(c));
+  try {
+    await navigator.clipboard.writeText([data.answer, ...sources].join("\n"));
+    button.replaceChildren(icon("check"), "Copied");
+  } catch {
+    button.textContent = "Select text to copy";
+  }
+  setTimeout(() => button.replaceChildren(icon("copy"), "Copy answer"), 1800);
+}
+
+function render(data, job, body) {
+  const article = element("article", undefined, "answer");
+  const meta = element("div", undefined, "meta");
+  meta.append(icon("logo"), "Folio");
+  if (data.local_excerpt) meta.append(element("small", data.summary_title ? "Highlights" : "Local excerpt"));
+  if (data.citations.length && data.citation_valid && !data.abstained) {
+    meta.append(badge("Sources verified"));
+  }
+  article.append(meta);
+  if (data.summary_title) article.append(element("h2", data.summary_title));
+  if (data.abstained || data.warnings.length) article.append(notice(data));
+  if (!data.abstained) {
+    const reply = element("div", undefined, "reply");
+    const text = data.summary_title ? data.answer.split("\n").map(s => "- " + s).join("\n") : data.answer;
+    renderMarkdown(reply, text, n => {
+      if (!data.citations.some(c => c.n === n)) return null;
+      const chip = element("button", "[" + n + "]", "chip");
+      chip.setAttribute("aria-label", "Open source " + n);
+      chip.onclick = () => showSources(data, n, chip);
+      return chip;
+    });
+    article.append(reply);
+  }
+  if (data.document_choices?.length) {
+    for (const doc of data.document_choices) article.append(docButton(doc));
+  }
+  const actions = element("div", undefined, "actions");
+  if (data.citations.length) {
+    sourceAnswer = data;
+    actions.append(action("sources", data.citations.length === 1 ? "1 source" : data.citations.length + " sources",
+      () => showSources(data, data.citations[0].n, article.querySelector(".chip"))));
+  }
+  const copy = action("copy", "Copy answer", () => copyAnswer(copy, data));
+  actions.append(copy, action("refresh", "Retry", () => run(job)));
+  article.append(actions, developerDetails(data, job, body));
+  return article;
 }
 
 function resize() {
   box.style.height = "auto";
   box.style.height = box.scrollHeight + "px";
 }
+
 function busy(value) {
-  $("send").disabled = value;
-  quick.disabled = value;
+  $("stop").hidden = !value;
+  $("send").hidden = value;
   box.readOnly = value;
+  thread.setAttribute("aria-busy", String(value));
 }
-async function ask(question, doc) {
+
+function ask(question, docs = []) {
   question = question.trim();
   if (!question || current) return;
-  closePanels();
-  const controller = current = new AbortController();
-  const mode = $("mode").selectedOptions[0];
-  $("intro").hidden = true;
+  const bodies = (docs.length ? docs : [null]).map(doc => ({
+    question, mode: $("mode").value, allow_excerpt:true, summary_doc_id:doc?.doc_id,
+    doc_ids:selected.size ? [...selected] : null
+  }));
+  const label = !docs.length ? question : docs.length === 1 ? "Summarize " + docs[0].title :
+    "Compare " + docs[0].title + " and " + docs[1].title;
   box.value = "";
   resize();
+  run({label, bodies, mode:$("mode").selectedOptions[0].textContent});
+}
+
+async function run(job) {
+  if (current) return;
+  closeSources();
+  if (narrow.matches) showLibrary(false);
+  const controller = current = new AbortController();
+  $("intro").hidden = true;
   busy(true);
-  const response = element("article", doc ? "Finding key passages…" : "Checking your library…");
-  response.className = "pending";
-  thread.append(element("article", doc ? "Summarize " + doc.title : question, "user"), response);
+  const elapsed = element("span");
+  const response = element("div", undefined, "pending");
+  response.append(icon("logo"), "Working on your request", elapsed);
+  thread.append(element("article", job.label, "user"), response);
   scrollArea.scrollTop = scrollArea.scrollHeight;
+  const start = performance.now();
+  const tick = () => elapsed.textContent = ((performance.now() - start) / 1000).toFixed(1) + " s";
+  tick();
+  const timer = setInterval(tick, 100);
   try {
-    const result = await request("/query", {
+    const results = await Promise.all(job.bodies.map(body => request("/query", {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({question, mode:mode.value, allow_excerpt:true, summary_doc_id:doc?.doc_id,
-        doc_ids:selected.size ? [...selected] : null}),
-      signal:controller.signal
-    });
-    render(response, result, mode.textContent);
+      body:JSON.stringify(body), signal:controller.signal
+    })));
+    if (current !== controller || controller.signal.aborted) return;
+    response.className = results.length > 1 ? "comparison" : "";
+    response.replaceChildren(...results.map((data, i) => render(data, job, job.bodies[i])));
   } catch (err) {
-    if (controller.signal.aborted) return;
-    const retry = element("button", "Retry");
-    retry.onclick = () => ask(question, doc);
-    response.replaceChildren(element("div", err.message, "warning"), retry);
+    if (current !== controller) return;
+    const stopped = controller.signal.aborted;
+    controller.abort();
+    response.className = "interrupted";
+    response.replaceChildren(element("span", stopped ? "Request stopped" : err.message),
+      action("refresh", "Retry", () => run(job)));
   } finally {
-    if (controller === current) {
+    clearInterval(timer);
+    if (current === controller) {
       current = null;
-      response.className = "";
       busy(false);
-      response.scrollIntoView({block:"start"});
+      response.scrollIntoView({block:"nearest"});
+      if (response.clientHeight > scrollArea.clientHeight) response.scrollIntoView({block:"start"});
       box.focus({preventScroll:true});
     }
   }
 }
+
+$("stop").onclick = () => current?.abort();
 $("composer").onsubmit = e => { e.preventDefault(); ask(box.value); };
 box.oninput = resize;
 box.onkeydown = e => {
@@ -355,11 +494,14 @@ box.onkeydown = e => {
     ask(box.value);
   }
 };
-$("new").onclick = () => {
+$("new").onclick = $("mini-new").onclick = () => {
   current?.abort();
   current = null;
   busy(false);
-  closePanels();
+  closeSources();
+  if (narrow.matches) showLibrary(false);
+  sourceAnswer = sourceChip = null;
+  $("cards").replaceChildren();
   thread.replaceChildren();
   $("intro").hidden = false;
   box.value = "";

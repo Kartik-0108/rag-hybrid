@@ -63,3 +63,29 @@ def test_upload_index_and_query(client: TestClient, tmp_path: Path) -> None:
     assert answer["local_excerpt"] and answer["citation_valid"]
     assert "[1]" in answer["answer"] and answer["citations"][0]["doc_id"] == "guide"
 
+
+def test_workspace_controls(client: TestClient) -> None:
+    response = client.get("/")
+    assert response.status_code == 200
+    for control in ("library", "new", "all-docs", "drop", "mode", "theme", "quick-actions",
+                    "starters", "composer", "stop", "toggle-sources", "sources", "cards"):
+        assert f'id="{control}"' in response.text
+    assert 'aria-controls="sources"' in response.text
+    assert 'aria-controls="library"' in response.text
+
+
+@pytest.mark.parametrize(("asset", "content"), [
+    ("styles.css", ("[data-theme=dark]", "--accent", "#sources")),
+    ("app.js", ("AbortController", "Developer details", "localStorage", "renderMarkdown")),
+    ("markdown.js", ("renderMarkdown", "createTHead", "citation(")),
+])
+def test_workspace_assets(client: TestClient, asset: str, content: tuple[str, ...]) -> None:
+    url = f"/static/{asset}"
+    assert url in client.get("/").text
+    response = client.get(url)
+    assert response.status_code == 200
+    assert all(token in response.text for token in content)
+    if asset.endswith(".js"):
+        assert "innerHTML" not in response.text
+        assert "insertAdjacentHTML" not in response.text
+
