@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     min_evidence_overlap: float = Field(0.15, ge=0, le=1)
     llm_provider: Literal["openai", "anthropic"] = "openai"
     openai_model: str | None = None
+    openai_base_url: str | None = None
+    openai_reasoning_effort: str | None = None
     anthropic_model: str | None = None
     openai_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None

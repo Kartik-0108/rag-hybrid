@@ -21,24 +21,33 @@ class RetrievalPipeline:
     def __init__(
         self, config: Settings, chunks: Sequence[DocumentChunk], digest: str,
         client: QdrantClient, embedder: Embedder, reranker: Reranker | None = None,
-        *, reuse_index: bool = False,
+        *, reuse_index: bool = False, live: bool = False,
     ) -> None:
         self.config = config
-        self.bm25 = BM25Retriever(chunks)
+        bm25 = BM25Retriever(chunks)
         # Keep collection paths short on Windows. Reports retain the full corpus hash.
         snapshot = sha256(f"{config.embedding_model}:{digest}".encode()).hexdigest()[:24]
-        self.dense = QdrantDenseRetriever(client, embedder, f"rag_{snapshot}")
-        # The collection name already binds the embedding model and corpus hash.
-        if not (
+        collection = f"rag_{snapshot}"
+        if live:
+            key = f"{config.embedding_model}:{config.chunks_path.resolve()}"
+            collection = "api_" + sha256(key.encode()).hexdigest()[:24]
+        self.dense = QdrantDenseRetriever(client, embedder, collection)
+        if live:
+            self.dense.synchronize(chunks, f"rag_{snapshot}")
+        elif not (
             reuse_index and client.collection_exists(self.dense.collection)
             and client.count(self.dense.collection, exact=True).count == len(chunks)
         ):
             self.dense.index(chunks)
-        self.hybrid = HybridRRFRetriever(
-            self.bm25, self.dense, k=config.rrf_k,
-            bm25_top_k=config.bm25_top_k, dense_top_k=config.dense_top_k,
-        )
+        self.publish(bm25)
         self.reranker = reranker
+
+    def publish(self, bm25: BM25Retriever) -> None:
+        self.bm25 = bm25
+        self.hybrid = HybridRRFRetriever(
+            bm25, self.dense, k=self.config.rrf_k,
+            bm25_top_k=self.config.bm25_top_k, dense_top_k=self.config.dense_top_k,
+        )
 
     def retriever(self, mode: Mode) -> BaseRetriever:
         if mode == "bm25":

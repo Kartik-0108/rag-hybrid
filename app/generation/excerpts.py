@@ -1,7 +1,7 @@
 import json
 import re
 
-from app.generation.citation_verifier import Draft, Source, terms
+from app.generation.citation_verifier import Draft, Source, key_terms, terms
 from app.ingestion.schemas import DocumentChunk
 
 
@@ -10,7 +10,7 @@ class LocalExcerpt:
 
     async def complete(self, system: str, prompt: str) -> str:
         query, blocks = prompt.split("\nSources:\n", 1)
-        words = terms(json.loads(query.removeprefix("Question: ")))
+        words = key_terms(json.loads(query.removeprefix("Question: ")))
         for block in blocks.split("\n\n"):
             marker, payload = block.split(" ", 1)
             chunk = DocumentChunk.model_validate_json(payload)

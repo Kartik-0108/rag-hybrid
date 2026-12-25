@@ -244,9 +244,15 @@ Invoke-RestMethod -Method Post http://localhost:8000/ingest
 
 Drop a PDF or Markdown file on the sidebar or use **browse**. Each upload
 uses `POST /upload` (multipart field `file`, .pdf or .md, up to 25 MiB).
-Files are added to the corpus and reindexed before the list updates.
+After the initial import, only new or changed files are parsed and embedded.
+You can search the previous index while an upload is being prepared.
+Uploading changed content with the same document ID replaces its previous
+file and chunks. Identical uploads return 409. The ID is the relative file
+path without its extension, so use distinct stems to keep both versions.
 `GET /documents` returns the document ID, title and chunk count.
 
+Check one or more documents in the sidebar to limit searches and summaries.
+Choose **All documents** or clear the last check to search the whole library.
 Select a retrieval mode, then ask a question or use a starter. Click a
 numbered citation to inspect its source, page, section and quote. Amber
 banners show the reason for an abstention. **New chat** clears the visible
@@ -258,6 +264,29 @@ retrieved passages and labels the result **Local excerpt**. It still checks
 evidence, citations and relevance. Direct API requests keep the default
 provider behavior unless they opt in. With a configured provider, eligible
 queries and retrieved passages go to that provider.
+
+## Switching LLM Providers (Gemini API & Local Ollama)
+
+Keep `LLM_PROVIDER=openai` and copy **one** profile from [`.env.example`](.env.example)
+into `.env`. Replace the key, model and URL together. The chosen endpoint receives
+the bearer key, question and selected document passages.
+
+- **OpenAI** uses `https://api.openai.com/v1` when `OPENAI_BASE_URL` is unset.
+- **[Google AI Studio](https://aistudio.google.com/docs/openai)** uses
+  `OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`,
+  `OPENAI_MODEL=gemini-3.8-flash` and your Gemini key in `OPENAI_API_KEY`.
+  Leave `OPENAI_REASONING_EFFORT` unset to omit it from requests.
+- **[Local Ollama](https://docs.ollama.com/api/openai-compatibility)** requires a running
+  Ollama server. Run `ollama pull qwen3:8b`, set `OPENAI_MODEL=qwen3:8b` and
+  `OPENAI_API_KEY=ollama`, and use `OPENAI_BASE_URL=http://localhost:11434/v1/`
+  for native Python or `http://host.docker.internal:11434/v1/` for Docker Desktop.
+  `OPENAI_REASONING_EFFORT=none` requests thinking off where supported.
+  Set [`OLLAMA_CONTEXT_LENGTH=8192`](https://docs.ollama.com/context-length)
+  in the **Ollama server environment** and restart Ollama to reduce truncation
+  of retrieved chunks. Increase it if the prompt and response exceed that window.
+
+Restart the local API or run `docker compose up --build -d --wait` after switching.
+The existing index can be reused.
 
 ## Run the API
 
@@ -280,10 +309,14 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8000/query -ContentType applicat
 - `/health` checks API liveness. It does not load models or call providers.
 - `/ingest` with no body rebuilds both indexes from `data/raw/`.
   Alternatively send multipart field `files` with PDF or Markdown files.
-  Uploads add to the raw directory and rebuild the full corpus. Use simple
-  filenames, up to 25 MiB combined. Existing names return 409. Inspect
+  Uploads update only the submitted documents. Use simple
+  filenames, up to 25 MiB combined. Inspect
   interactive API docs at http://127.0.0.1:8000/docs.
 - `/query` accepts `bm25`, `dense`, `hybrid` and `hybrid_rerank` (default).
+  Pass `"doc_ids": ["rfc9111"]` to restrict both search legs before fusion.
+  Omit the field or send `null` for the entire library. An empty list matches
+  nothing. Use IDs from `GET /documents`. Document filters are search controls,
+  not access controls.
   It returns the answer, inline references, verified quotes, source metadata,
   abstention status, warnings, request ID and timings in milliseconds.
 - For reranked queries, `MIN_RERANK_SCORE` is a raw model score (default 0).

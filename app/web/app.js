@@ -2,6 +2,8 @@
 const $ = id => document.getElementById(id);
 const box = $("question"), thread = $("thread"), scrollArea = $("scroll");
 let current = null, activeChip = null, uploading = false;
+let library = [];
+const selected = new Set();
 
 function element(tag, text, cls) {
   const node = document.createElement(tag);
@@ -31,23 +33,76 @@ async function request(url, options) {
   return response.json();
 }
 
-function starters(docs) {
-  const rfc = docs.some(d => d.doc_id === "rfc9110");
-  const questions = rfc ? [
-    "What does Content-Type tell a recipient?",
-    "Which unit does Content-Length use?",
-    "What does Retry-After tell a user agent?"
-  ] : docs.slice(0, 3).map(d => "What does " + d.title + " cover?");
-  $("starters").replaceChildren();
-  for (const question of questions) {
-    const button = element("button", question);
-    button.append(icon("arrow"));
-    button.onclick = () => ask(question);
-    $("starters").append(button);
+function documentButton(doc, cls) {
+  const row = element("button", undefined, cls);
+  row.title = "Summarize " + doc.title + " (" + doc.doc_id + ")";
+  row.setAttribute("aria-label", row.title);
+  const detail = element("span", doc.title);
+  detail.append(element("small", doc.chunk_count.toLocaleString() +
+    (doc.chunk_count === 1 ? " chunk" : " chunks") + "  ·  Summarize"));
+  row.append(icon("file"), detail, icon("arrow"));
+  row.onclick = () => {
+    if (selected.size && !selected.has(doc.doc_id)) {
+      $("scope-info").textContent = "Select this document in the library first.";
+      return;
+    }
+    ask("Summarize the document", doc);
+  };
+  return row;
+}
+
+function updateScope() {
+  const all = !selected.size;
+  $("all-docs").checked = all;
+  $("all-docs").disabled = all;
+  const active = library.filter(doc => all || selected.has(doc.doc_id));
+  for (const row of $("docs").querySelectorAll(".scope-row")) {
+    const input = row.querySelector("input");
+    input.checked = selected.has(input.value);
+    row.querySelector("button").disabled = !all && !input.checked;
   }
-  if (!docs.length) {
-    const button = element("button", "Add your first document");
-    button.onclick = () => $("picker").click();
+  $("scope-info").hidden = all;
+  $("scope-info").textContent = active.length === 1
+    ? "Searching only " + active[0].title
+    : "Searching " + active.length + " selected documents";
+  starters(active);
+}
+
+$("all-docs").onchange = () => {
+  selected.clear();
+  updateScope();
+};
+
+function scopeRow(doc) {
+  const row = element("div", undefined, "scope-row");
+  const input = element("input");
+  input.type = "checkbox";
+  input.value = doc.doc_id;
+  input.setAttribute("aria-label", "Search " + doc.title + " (" + doc.doc_id + ")");
+  input.onchange = () => {
+    if (input.checked) selected.add(doc.doc_id);
+    else selected.delete(doc.doc_id);
+    updateScope();
+  };
+  row.append(input, documentButton(doc, "doc"));
+  return row;
+}
+
+function starters(docs) {
+  $("starters").replaceChildren();
+  const actions = [
+    ["file", "Summarize", "Get key points from a document", () => ask("Summarize the document")],
+    ["chat", "Ask a question", "Find a detail in your library", () => box.focus()],
+    ["upload", "Add a document", "Upload a PDF or Markdown file", () => $("picker").click()]
+  ];
+  if (docs.some(d => d.doc_id === "rfc9110")) {
+    actions[1] = ["chat", "Ask a question", "Which unit does Content-Length use?",
+      () => ask("Which unit does Content-Length use?")];
+  }
+  for (const [name, title, label, action] of docs.length ? actions : actions.slice(-1)) {
+    const button = element("button");
+    button.append(icon(name), icon("arrow"), element("strong", title), element("span", label));
+    button.onclick = action;
     $("starters").append(button);
   }
 }
@@ -55,18 +110,17 @@ function starters(docs) {
 async function refresh() {
   try {
     const docs = await request("/documents");
+    library = docs;
+    for (const id of selected) {
+      if (!docs.some(doc => doc.doc_id === id)) selected.delete(id);
+    }
     $("count").textContent = docs.length;
     $("docs").replaceChildren();
     for (const doc of docs) {
-      const row = element("div", undefined, "doc");
-      const detail = element("div", doc.title);
-      row.title = doc.doc_id;
-      detail.append(element("small", doc.chunk_count.toLocaleString() + (doc.chunk_count === 1 ? " chunk" : " chunks")));
-      row.append(icon("file"), detail);
-      $("docs").append(row);
+      $("docs").append(scopeRow(doc));
     }
     if (!docs.length) $("docs").append(element("small", "No documents indexed yet."));
-    starters(docs);
+    updateScope();
     $("connection").textContent = "Connected";
     document.querySelector(".dot").style.background = "";
   } catch (err) {
@@ -76,6 +130,13 @@ async function refresh() {
   }
 }
 $("refresh").onclick = refresh;
+$("drop").querySelector("svg").id = "upload";
+document.querySelector("header > svg").id = "chat";
+const quick = element("button", "Summarize", "quick");
+quick.type = "button";
+quick.prepend(icon("file"));
+quick.onclick = () => ask("Summarize the document");
+$("composer").prepend(quick);
 refresh();
 
 async function upload(files) {
@@ -153,18 +214,45 @@ function showSource(result, number, chip) {
 
 function render(article, data, mode) {
   const meta = element("div", undefined, "meta");
-  meta.append(icon("mark"), "Folio", element("small", mode),
-    element("small", Math.round(data.timings?.total_ms ?? data.timings_ms) + " ms"));
-  if (data.local_excerpt) meta.append(element("small", "Local excerpt"));
+  const ms = data.timings.total_ms;
+  meta.append(icon("mark"), "Folio");
+  if (!data.greeting && !data.document_choices?.length) {
+    meta.append(element("small", data.summary_title ? "Document highlights" : mode),
+      element("small", ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(1) + " s"));
+    if (data.local_excerpt && !data.summary_title) meta.append(element("small", "Local excerpt"));
+  }
   article.replaceChildren(meta);
+  if (data.summary_title) article.append(element("h2", data.summary_title));
   if (data.abstained || data.warnings?.length) {
     const banner = element("div", undefined, "warning");
-    banner.append(element("strong", data.abstained ? "Abstained" : "Warning"),
-      " · " + (data.warnings || []).join(", "));
+    const help = {
+      generation_unavailable: "The answer service is unavailable. Try again in a moment.",
+      below_evidence_threshold: "Try a specific topic or use Summarize to explore a document.",
+      off_topic_answer: "Try naming the topic or adding a detail from the document.",
+      insufficient_evidence: "Try a more specific question or check the document has readable text."
+    };
+    banner.append(element("strong", data.abstained ? "No verified answer" : "Warning"),
+      element("div", help[data.warnings[0]] || "I couldn’t verify the sources. Try rephrasing your question."));
+    const details = element("details");
+    details.append(element("summary", "Technical details"), data.warnings.join(", "));
+    banner.append(details);
     article.append(banner);
+    if (data.abstained) return;
   }
   const reply = element("div", undefined, "reply");
-  for (const piece of data.answer.split(/(\[\d+\])/)) {
+  const highlights = data.summary_title ? element("ul") : null;
+  if (highlights) reply.append(highlights);
+  for (const line of highlights ? data.answer.split("\n") : [data.answer]) {
+    const target = highlights ? element("li") : reply;
+    if (highlights) highlights.append(target);
+    appendCitations(target, line, data);
+  }
+  article.append(reply);
+  appendActions(article, data);
+}
+
+function appendCitations(reply, line, data) {
+  for (const piece of line.split(/(\[\d+\])/)) {
     const n = Number(piece.slice(1, -1));
     if (!/^\[\d+\]$/.test(piece) || !data.citations.some(c => c.n === n)) {
       reply.append(piece);
@@ -175,7 +263,31 @@ function render(article, data, mode) {
     chip.onclick = () => showSource(data, n, chip);
     reply.append(chip);
   }
-  article.append(reply);
+}
+
+function appendActions(article, data) {
+  if (data.document_choices?.length) {
+    for (const doc of data.document_choices) article.append(documentButton(doc, "choice"));
+    return;
+  }
+  if (data.citations.length) {
+    const actions = element("div", undefined, "actions");
+    const sources = element("button", data.citations.length + (data.citations.length === 1 ? " source" : " sources"));
+    sources.prepend(icon("file"));
+    sources.onclick = () => article.querySelector(".chip").click();
+    const copy = element("button", "Copy answer");
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(data.answer + "\n\n" + data.citations.map(c =>
+          "[" + c.n + "] " + c.doc_id + ", p. " + c.page_start +
+          (c.page_end === c.page_start ? "" : "–" + c.page_end)).join("\n"));
+        copy.textContent = "Copied";
+      } catch { copy.textContent = "Select text to copy"; }
+      setTimeout(() => copy.textContent = "Copy answer", 2000);
+    };
+    actions.append(sources, copy);
+    article.append(actions);
+  }
 }
 
 function resize() {
@@ -184,9 +296,10 @@ function resize() {
 }
 function busy(value) {
   $("send").disabled = value;
+  quick.disabled = value;
   box.readOnly = value;
 }
-async function ask(question) {
+async function ask(question, doc) {
   question = question.trim();
   if (!question || current) return;
   closePanels();
@@ -196,26 +309,29 @@ async function ask(question) {
   box.value = "";
   resize();
   busy(true);
-  const response = element("article", "Searching documents…");
-  thread.append(element("article", question, "user"), response);
+  const response = element("article", doc ? "Finding key passages…" : "Checking your library…");
+  response.className = "pending";
+  thread.append(element("article", doc ? "Summarize " + doc.title : question, "user"), response);
   scrollArea.scrollTop = scrollArea.scrollHeight;
   try {
     const result = await request("/query", {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({question, mode:mode.value, allow_excerpt:true}),
+      body:JSON.stringify({question, mode:mode.value, allow_excerpt:true, summary_doc_id:doc?.doc_id,
+        doc_ids:selected.size ? [...selected] : null}),
       signal:controller.signal
     });
     render(response, result, mode.textContent);
   } catch (err) {
     if (controller.signal.aborted) return;
     const retry = element("button", "Retry");
-    retry.onclick = () => ask(question);
+    retry.onclick = () => ask(question, doc);
     response.replaceChildren(element("div", err.message, "warning"), retry);
   } finally {
     if (controller === current) {
       current = null;
+      response.className = "";
       busy(false);
-      scrollArea.scrollTop = scrollArea.scrollHeight;
+      response.scrollIntoView({block:"start"});
       box.focus({preventScroll:true});
     }
   }

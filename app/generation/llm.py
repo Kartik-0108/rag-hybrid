@@ -1,8 +1,11 @@
+import re
 from typing import Protocol
 
 import httpx
 
 from app.config import Settings
+
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 
 
 class LLM(Protocol):
@@ -22,14 +25,18 @@ class ProviderClient:
             if cfg.llm_provider == "openai":
                 if not cfg.openai_api_key or not cfg.openai_model:
                     raise RuntimeError("Missing OpenAI configuration")
+                base_url = (cfg.openai_base_url or "https://api.openai.com/v1").rstrip("/")
+                payload: dict[str, object] = {
+                    "model": cfg.openai_model,
+                    "messages": [{"role": "system", "content": system}, user],
+                    "response_format": {"type": "json_object"},
+                }
+                if effort := (cfg.openai_reasoning_effort or "").strip():
+                    payload["reasoning_effort"] = effort
                 response = await client.post(
-                    "https://api.openai.com/v1/chat/completions",
+                    f"{base_url}/chat/completions",
                     headers={"Authorization": f"Bearer {cfg.openai_api_key.get_secret_value()}"},
-                    json={
-                        "model": cfg.openai_model,
-                        "messages": [{"role": "system", "content": system}, user],
-                        "response_format": {"type": "json_object"},
-                    },
+                    json=payload,
                 )
                 response.raise_for_status()
                 content = response.json()["choices"][0]["message"]["content"]
@@ -51,5 +58,7 @@ class ProviderClient:
                 )
         if not isinstance(content, str):
             raise ValueError("Expected text output")
+        if cfg.llm_provider == "openai":
+            return _THINK_BLOCK.sub("", content).strip()
         return content
 

@@ -1,12 +1,38 @@
 import argparse
 import json
+from collections.abc import Iterable
 from pathlib import Path
+from shutil import copyfile
 from tempfile import NamedTemporaryFile
 
 from app.config import settings_for_run
 from app.ingestion.chunker import chunk_sections
 from app.ingestion.loader import load_sections
 from app.ingestion.schemas import DocumentChunk
+
+
+def chunks_for_uploads(paths: Iterable[Path]) -> list[DocumentChunk]:
+    return [chunk for path in paths for chunk in chunk_sections(load_sections(path, path.stem))]
+
+
+def stage_chunks(
+    current: Path, pending: Path, incoming: list[DocumentChunk], replaced: set[str],
+) -> None:
+    """Preserve unchanged JSONL records verbatim and publish via atomic replace."""
+    if current.exists() and not replaced:
+        copyfile(current, pending)
+    elif current.exists():
+        with current.open("rb") as source, pending.open("wb") as out:
+            for line in source:
+                if line.strip() and json.loads(line)["doc_id"] not in replaced:
+                    out.write(line)
+    with pending.open("a+b") as stream:
+        if stream.tell():
+            stream.seek(-1, 2)
+            if stream.read(1) != b"\n":
+                stream.write(b"\n")
+        for chunk in incoming:
+            stream.write(chunk.model_dump_json().encode("utf-8") + b"\n")
 
 
 def ingest(raw: Path, output: Path) -> int:

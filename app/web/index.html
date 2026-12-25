@@ -26,6 +26,7 @@
 <strong>Drop files or <u>browse</u></strong><small>PDF or Markdown · 25 MiB max</small></button>
 <input id="picker" hidden type="file" accept=".pdf,.md" multiple>
 <div id="status" role="status"></div>
+<label class="scope-all"><input type="checkbox" id="all-docs" checked>All documents</label>
 <div id="docs"></div>
 <footer><span class="dot"></span><span id="connection">Connecting…</span><a href="/docs" target="_blank" rel="noopener">API docs ↗</a></footer>
 </aside>
@@ -59,7 +60,7 @@
 </section>
 <div id="thread" aria-live="polite"></div>
 </div>
-<div class="bottom"><form id="composer">
+<div class="bottom"><div id="scope-info" role="status" hidden></div><form id="composer">
 <textarea id="question" aria-label="Question" placeholder="Ask a question about your documents…" rows="1" maxlength="4000" required></textarea>
 <button id="send" aria-label="Send question"><svg><path d="M12 20V4M5 11l7-7 7 7"/></svg></button>
 </form><small id="hint">Enter to send · Shift + Enter for a new line</small></div>

@@ -16,8 +16,11 @@ class CrossEncoderReranker:
         )
 
     def rank(
-        self, question: str, chunks: Sequence[DocumentChunk]
+        self, question: str, chunks: Sequence[DocumentChunk], doc_ids: list[str] | None = None
     ) -> list[tuple[DocumentChunk, float]]:
+        if doc_ids is not None:
+            allowed = set(doc_ids)
+            chunks = [c for c in chunks if c.doc_id in allowed]
         if not chunks:
             return []
         scores = self.model.rerank(question, [chunk.text for chunk in chunks])

@@ -1,5 +1,7 @@
+import asyncio
 import json
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,6 +21,8 @@ from app.generation.citation_verifier import Answer
 from app.generation.excerpts import LocalExcerpt
 from app.generation.grounded import generate
 from app.generation.llm import LLM, ProviderClient
+from app.generation.summary import summarize, summary_target
+from app.ingestion.ingest import read_chunks
 from app.retrieval.pipeline import Mode
 
 logger = logging.getLogger("uvicorn.error")
@@ -30,12 +34,25 @@ class Query(BaseModel):
     top_k: int = Field(default=5, ge=1, le=30)
     mode: Mode = "hybrid_rerank"
     allow_excerpt: bool = False
+    summary_doc_id: str | None = Field(default=None, min_length=1)
+    doc_ids: list[str] | None = None
 
 
 class Result(Answer):
     request_id: str
     timings: dict[str, float]
     local_excerpt: bool = False
+    greeting: bool = False
+    summary_title: str | None = None
+    document_choices: list[DocumentInfo] = Field(default_factory=list)
+
+
+def _overview(store: Index, doc_id: str) -> Answer:
+    with store.lock:
+        chunks = (store.pipeline.bm25.chunks.values() if store.pipeline is not None
+                  else read_chunks(store.config.chunks_path))
+        selected = [chunk for chunk in chunks if chunk.doc_id == doc_id]
+    return summarize(selected)
 
 
 def create_app(
@@ -43,6 +60,7 @@ def create_app(
 ) -> FastAPI:
     cfg = settings or Settings()
     store = index or Index(cfg)
+    indexing = asyncio.Lock()
     provider = llm or ProviderClient(cfg)
     configured = llm is not None or bool(
         (cfg.openai_api_key and cfg.openai_model) if cfg.llm_provider == "openai"
@@ -77,7 +95,8 @@ def create_app(
     async def ingest(files: list[UploadFile] | None = None) -> dict[str, int | str]:
         request_id = str(uuid4())
         try:
-            count = await run_in_threadpool(store.rebuild, files or [])
+            async with indexing:
+                count = await run_in_threadpool(store.rebuild, files or [])
         except FileExistsError as exc:
             raise HTTPException(409, "Upload already exists") from exc
         except (ValueError, PdfReadError) as exc:
@@ -97,7 +116,55 @@ def create_app(
     async def query(body: Query) -> Result:
         start = perf_counter()
         request_id = str(uuid4())
-        candidates = await run_in_threadpool(store.search, body.question, body.top_k, body.mode)
+        greeting = bool(re.fullmatch(r"(?:hi|hello|hey)(?: there)?[.!?\s]*", body.question, re.I))
+        if greeting:
+            reply = Result(
+                answer="Hi! What would you like to know about your documents?",
+                greeting=True, citations=[], warnings=[], abstained=False, request_id=request_id,
+                timings={"retrieval_ms": 0, "generation_and_verification_ms": 0,
+                         "total_ms": (perf_counter() - start) * 1000},
+            )
+            logger.info(json.dumps({"event": "greeting", "request_id": request_id}))
+            return reply
+        if indexing.locked() and store.pipeline is None:
+            raise HTTPException(503, "Documents are being indexed. Retry when indexing finishes.")
+        target = summary_target(body.question)
+        if body.summary_doc_id and target is None:
+            raise HTTPException(422, "Choose a document only for a summary request.")
+        if target is not None:
+            docs = await documents()
+            if body.doc_ids is not None:
+                docs = [doc for doc in docs if doc["doc_id"] in body.doc_ids]
+                if not docs:
+                    raise HTTPException(404, "No selected documents are indexed.")
+            if body.summary_doc_id:
+                matches = [d for d in docs if d["doc_id"] == body.summary_doc_id]
+                if not matches:
+                    raise HTTPException(404, "This document is no longer indexed. Refresh the library.")
+            else:
+                name = target.casefold().removesuffix(".pdf").removesuffix(".md")
+                matches = [d for d in docs if not target or name in
+                           (d["doc_id"].casefold(), d["title"].casefold())]
+            if not target or matches:
+                if not docs:
+                    raise HTTPException(409, "Upload a PDF or Markdown file to summarize it.")
+                if len(matches) != 1:
+                    return Result(
+                        answer="Which document would you like me to summarize?",
+                        document_choices=matches, citations=[], abstained=False, warnings=[],
+                        request_id=request_id, timings={"total_ms": (perf_counter() - start) * 1000},
+                    )
+                doc = matches[0]
+                summary = await run_in_threadpool(_overview, store, doc["doc_id"])
+                elapsed = (perf_counter() - start) * 1000
+                logger.info(json.dumps({"event": "summary", "request_id": request_id,
+                                        "total_ms": elapsed, "abstained": summary.abstained}))
+                return Result(**summary.model_dump(), request_id=request_id,
+                              summary_title=doc["title"], local_excerpt=True,
+                              timings={"total_ms": elapsed})
+        candidates = await run_in_threadpool(
+            store.search, body.question, body.top_k, body.mode, body.doc_ids
+        )
         retrieved = perf_counter()
         local = body.allow_excerpt and not configured
         answer = await generate(body.question, candidates, LocalExcerpt() if local else provider, cfg)

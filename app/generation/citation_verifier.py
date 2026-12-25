@@ -66,7 +66,9 @@ HOST = re.compile(
 
 
 def key_terms(question: str) -> set[str]:
-    return terms(question) - FILLER
+    # A request for simpler wording describes the response style, not its subject.
+    topic = re.sub(r"\bin (?:simple terms|plain (?:english|language))\b", "", question, flags=re.I)
+    return terms(topic) - FILLER
 
 
 def requests_hostname(question: str) -> bool:

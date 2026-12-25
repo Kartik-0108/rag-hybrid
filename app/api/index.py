@@ -1,4 +1,3 @@
-import re
 from hashlib import sha256
 from pathlib import Path
 from typing import TypedDict
@@ -9,7 +8,8 @@ from fastapi import UploadFile
 from qdrant_client import QdrantClient
 
 from app.config import Settings
-from app.ingestion.ingest import ingest, read_chunks
+from app.ingestion.ingest import chunks_for_uploads, ingest, read_chunks, stage_chunks
+from app.ingestion.uploads import publish_files, staged_uploads
 from app.ingestion.schemas import DocumentChunk
 from app.retrieval.dense import connect
 from app.retrieval.hybrid import RerankedRetriever, Reranker
@@ -53,7 +53,7 @@ class Index:
             self.client = connect(self.config)
         pipeline = RetrievalPipeline(
             self.config, chunks, sha256(path.read_bytes()).hexdigest(),
-            self.client, self.embedder, self.reranker, reuse_index=True,
+            self.client, self.embedder, self.reranker, live=True,
         )
         return pipeline, len(chunks)
 
@@ -75,45 +75,51 @@ class Index:
             return sorted(docs.values(), key=lambda doc: doc["title"].casefold())
 
     def rebuild(self, files: list[UploadFile]) -> int:
-        with self.lock:
-            raw, output = self.config.raw_dir, self.config.chunks_path
-            raw.mkdir(parents=True, exist_ok=True)
-            output.parent.mkdir(parents=True, exist_ok=True)
-            created: list[Path] = []
-            remaining = 25 * 1024 * 1024
-            try:
-                for upload in files:
-                    name = upload.filename or ""
-                    if not re.fullmatch(r"[\w -][\w .-]{0,180}\.(pdf|md|markdown)", name, re.I):
-                        raise ValueError("Invalid upload name")
-                    if re.match(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *\.", name, re.I) or name != name.strip():
-                        raise ValueError("Invalid upload name")
-                    dest = raw / name
-                    with dest.open("xb") as stream:
-                        created.append(dest)
-                        while block := upload.file.read(1024 * 1024):
-                            remaining -= len(block)
-                            if remaining < 0:
-                                raise ValueError("Upload too large")
-                            if dest.suffix.lower() != ".pdf" and b"\x00" in block:
-                                raise ValueError("Binary Markdown file")
-                            stream.write(block)
-                        if stream.tell() == 0:
-                            raise ValueError("Empty document")
-                with TemporaryDirectory(dir=output.parent) as work:
-                    pending = Path(work) / "chunks.jsonl"
-                    ingest(raw, pending)
+        raw, output = self.config.raw_dir, self.config.chunks_path
+        raw.mkdir(parents=True, exist_ok=True)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=output.parent) as work:
+            pending = Path(work) / "chunks.jsonl"
+            if not files:
+                ingest(raw, pending)
+                with self.lock:
                     pipeline, count = self._build(pending)
                     pending.replace(output)
                     self.pipeline = pipeline
-                    created.clear()
                     return count
-            finally:
-                for path in created:
-                    path.unlink(missing_ok=True)
+
+            # The API serializes writers. Readers keep using this snapshot while
+            # the upload is parsed, tokenized and embedded outside the search lock.
+            with self.lock:
+                if self.pipeline is None and output.exists():
+                    self.pipeline, _ = self._build(output)
+                current = self.pipeline
+
+            with staged_uploads(raw, files) as paths:
+                if current is None:
+                    # First upload also picks up any raw documents never indexed.
+                    with self.lock, publish_files(raw, paths):
+                        ingest(raw, pending)
+                        pipeline, count = self._build(pending)
+                        pending.replace(output)
+                        self.pipeline = pipeline
+                        return count
+
+                incoming = chunks_for_uploads(paths)
+                changed = {chunk.doc_id for chunk in incoming}
+                old = [c for c in current.bm25.chunks.values() if c.doc_id in changed]
+                stage_chunks(output, pending, incoming, {c.doc_id for c in old})
+                bm25 = current.bm25.updated(incoming)
+                points = list(current.dense.prepare(incoming))
+                with self.lock, current.dense.replace(
+                    points, sorted(changed), [c.chunk_id for c in old]
+                ), publish_files(raw, paths):
+                    pending.replace(output)
+                    current.publish(bm25)
+                return len(bm25.chunks)
 
     def search(
-        self, question: str, top_k: int, mode: Mode
+        self, question: str, top_k: int, mode: Mode, doc_ids: list[str] | None = None
     ) -> list[tuple[DocumentChunk, float | None]]:
         with self.lock:
             if self.pipeline is None:
@@ -123,6 +129,6 @@ class Index:
             retrieve = self.pipeline.retriever(mode)
             if isinstance(retrieve, RerankedRetriever):
                 self.reranker = retrieve.reranker
-                return [(chunk, score) for chunk, score in retrieve.scored(question, top_k)]
-            return [(chunk, None) for chunk in retrieve(question, top_k)]
+                return [(chunk, score) for chunk, score in retrieve.scored(question, top_k, doc_ids)]
+            return [(chunk, None) for chunk in retrieve(question, top_k, doc_ids=doc_ids)]
 
