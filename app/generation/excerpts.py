@@ -8,6 +8,9 @@ from app.ingestion.schemas import DocumentChunk
 class LocalExcerpt:
     """Copy a relevant sentence from the actual numbered prompt, without gold labels."""
 
+    def __init__(self, search_query: str | None = None) -> None:
+        self.context = key_terms(search_query) if search_query else set()
+
     async def complete(self, system: str, prompt: str) -> str:
         query, blocks = prompt.split("\nSources:\n", 1)
         words = key_terms(json.loads(query.removeprefix("Question: ")))
@@ -18,7 +21,9 @@ class LocalExcerpt:
             for sentence in re.split(r"(?<=[.!?])\s+", " ".join(text.split())):
                 if "[" in sentence or "]" in sentence or len(sentence.split()) < 4:
                     continue
-                if len(words & terms(sentence)) < 2:
+                # A follow-up still needs the original intent plus a second supporting term.
+                evidence = terms(sentence)
+                if not (words & evidence) or len((words | self.context) & evidence) < 2:
                     continue
                 source = Source(
                     n=int(marker[1:-1]), doc_id=chunk.doc_id, page_start=chunk.page_start,

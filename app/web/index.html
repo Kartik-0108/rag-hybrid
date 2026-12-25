@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Folio · Document chat</title>
 <script>try { if (localStorage.getItem("folio.theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch {}</script>
-<link rel="stylesheet" href="/static/styles.css?v=9">
+<link rel="stylesheet" href="/static/styles.css?v=10">
 <script defer src="/static/markdown.js?v=9"></script>
-<script defer src="/static/app.js?v=9"></script>
+<script defer src="/static/app.js?v=10"></script>
 </head>
 <body>
 <svg width="0" height="0" class="symbols" aria-hidden="true">
@@ -15,6 +15,7 @@
 <symbol id="i-panel" viewBox="0 0 24 24"><path d="M9 3v18M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2z"/></symbol>
 <symbol id="i-sources" viewBox="0 0 24 24"><path d="M15 3v18M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2z"/></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 14q0 1 2 1h8q2 0 2-1l1-14m-9 4v7m4-7v7"/></symbol>
 <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
 <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a9 9 0 0 1-12.8 8.2L3 21l1.4-5A9 9 0 1 1 21 11.5zM8 10h8M8 14h5"/></symbol>
 <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6M4 14a8 8 0 0 0 14 4l3-3m0 6v-6h-6"/></symbol>
@@ -51,6 +52,13 @@
   <div id="status" role="status"></div>
   <label class="all"><svg aria-hidden="true"><use href="#i-layers"/></svg>All documents<input type="checkbox" id="all-docs" checked></label>
   <div id="docs"></div>
+  <section id="history" aria-labelledby="history-title">
+    <div class="section-title"><h2 id="history-title">Chat history</h2>
+      <button id="reload-history" class="icon" aria-label="Refresh chat history" title="Refresh chat history"><svg aria-hidden="true"><use href="#i-refresh"/></svg></button>
+    </div>
+    <div id="history-status" role="status"></div>
+    <nav id="chats" aria-label="Saved conversations"></nav>
+  </section>
   <div class="preferences">
     <label for="mode">Retrieval mode</label>
     <div class="select-wrap"><svg aria-hidden="true"><use href="#i-settings"/></svg>

@@ -255,8 +255,33 @@ Check one or more documents in the sidebar to limit searches and summaries.
 Choose **All documents** or clear the last check to search the whole library.
 Select a retrieval mode, then ask a question or use a starter. Click a
 numbered citation to inspect its source, page, section and quote. Amber
-banners show the reason for an abstention. **New chat** clears the visible
-thread. Each request is independent and documents stay indexed.
+banners show the reason for an abstention. **New chat** starts a fresh thread
+with all documents selected. **Chat history** reopens saved turns, citations
+and document selections. The current tab remembers the active chat across
+refreshes. Use a chat's trash icon to delete its messages and keep its documents.
+
+### Conversation memory
+
+Folio saves complete turns in SQLite at `CHATS_DB_PATH` (default
+`data/chats.db`). Compose uses the named `chats` volume at
+`/srv/data/chats`. History is shared by everyone with access to this
+unauthenticated server. Use it only with trusted local clients.
+
+For API calls, omit `conversation_id` or send `null` for stateless queries.
+Send `"conversation_id":"new"` to save the first turn and use the returned
+ID on subsequent requests. Omitted `doc_ids` inherit the saved scope.
+Send `"doc_ids":null` to reset it. `GET /conversations` lists recent chats,
+`GET /conversations/{id}` loads the full thread and `DELETE /conversations/{id}`
+removes the chat and its messages.
+
+For follow-up searches the configured provider can receive the last six
+messages, including prior answers, even if you change the document selection.
+Start a new chat to keep topics separate. A rewritten search such as
+“How is AWS Lambda billed?” appears in **Developer details**. Generation and
+verification use the original question and retrieved passages. The first turn
+skips rewriting. If rewriting fails or exceeds five seconds, Folio searches
+the original question. Without a provider, simple references such as “it”
+after “What is AWS Lambda?” can be resolved locally.
 
 The browser sends `allow_excerpt: true`. When the selected provider lacks
 a key or model, the app tries to quote a matching sentence from the
@@ -319,7 +344,7 @@ Invoke-RestMethod -Method Post http://127.0.0.1:8000/query -ContentType applicat
   interactive API docs at http://127.0.0.1:8000/docs.
 - `/query` accepts `bm25`, `dense`, `hybrid` and `hybrid_rerank` (default).
   Pass `"doc_ids": ["rfc9111"]` to restrict both search legs before fusion.
-  Omit the field or send `null` for the entire library. An empty list matches
+  Send `null` for the entire library. An empty list matches
   nothing. Use IDs from `GET /documents`. Document filters are search controls,
   not access controls.
   It returns the answer, inline references, verified quotes, source metadata,

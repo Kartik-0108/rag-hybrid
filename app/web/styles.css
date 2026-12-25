@@ -56,6 +56,17 @@ aside{display:flex;flex-direction:column;flex:none;background:var(--side)}
 .all:hover,.scope-row:hover{background:var(--hover)}
 input[type=checkbox]{width:16px;height:16px;flex:none;margin:0 0 0 auto;accent-color:var(--accent)}
 #docs{flex:1;overflow:auto;min-height:100px;margin:6px -4px 12px;padding:2px 4px}
+#history{border-top:1px solid var(--line);padding:10px 0 14px;flex:none}
+#chats{max-height:clamp(80px,19dvh,228px);overflow-y:auto;scrollbar-width:thin;padding:3px}
+#chats>div{display:flex;align-items:center;border-radius:9px;color:var(--detail);margin-top:2px}
+#chats>div:hover{background:var(--hover)}
+#chats>div:has([aria-current=true]){background:var(--mint);color:var(--green)}
+#chats button:first-child{flex:1;min-width:0;justify-content:flex-start;font-size:13px;background:transparent;padding:9px 8px}
+#chats button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#chats svg:not(.hero){width:16px;height:16px}
+#chats .icon{color:var(--quiet)}
+#chats .icon:hover{color:var(--gold);background:var(--amber)}
+#history-status{font-size:12px;color:var(--gold)}
 .scope-row{margin-bottom:5px;gap:6px}
 .doc{flex:1;min-width:0;justify-content:start;gap:10px;text-align:left;padding:12px 0}
 .doc:hover{background:none}

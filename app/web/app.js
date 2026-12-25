@@ -4,6 +4,9 @@ const $ = id => document.getElementById(id);
 const box = $("question"), thread = $("thread"), scrollArea = $("scroll");
 const selected = new Set();
 let library = [], uploading = false, current = null, questionOffset = 0;
+let conversationId = null, historyVersion = 0;
+// The API distinguishes [] (match nothing) from null (the whole library).
+let emptyScope = false;
 
 function element(tag, text, cls) {
   const node = document.createElement(tag);
@@ -33,7 +36,9 @@ async function request(url, options) {
   const response = await fetch(url, options);
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new Error(typeof error.detail === "string" ? error.detail : "Request failed (" + response.status + "). Please retry.");
+    const failure = new Error(typeof error.detail === "string" ? error.detail : "Request failed (" + response.status + "). Please retry.");
+    failure.status = response.status;
+    throw failure;
   }
   return response.json();
 }
@@ -148,11 +153,12 @@ $("toggle-sources").onclick = () => {
 
 // Document selection drives both the request scope and the suggested prompts.
 function activeDocs() {
+  if (emptyScope) return [];
   return library.filter(d => !selected.size || selected.has(d.doc_id));
 }
 function docButton(doc) {
   const row = action("file", "", () => {
-    if (selected.size && !selected.has(doc.doc_id)) return showLibrary(true);
+    if (emptyScope || (selected.size && !selected.has(doc.doc_id))) return showLibrary(true);
     ask("Summarize the document", [doc]);
   }, "doc");
   row.title = "Summarize " + doc.title + " (" + doc.doc_id + ")";
@@ -164,7 +170,7 @@ function docButton(doc) {
   return row;
 }
 function updateScope() {
-  const all = !selected.size;
+  const all = !emptyScope && !selected.size;
   $("all-docs").checked = all;
   for (const row of $("docs").children) {
     const input = row.querySelector("input");
@@ -174,15 +180,14 @@ function updateScope() {
   }
   const docs = activeDocs();
   $("scope-label").textContent = all ? "All documents" :
+    emptyScope ? "No documents selected" :
+    docs.length !== selected.size ? "Selection unavailable" :
     docs.length === 1 ? docs[0].title : docs.length + " documents";
   $("scope").title = all ? "Change document selection" : docs.map(d => d.title).join(", ");
   questionOffset = 0;
   welcome(docs);
 }
-$("all-docs").onchange = () => {
-  selected.clear();
-  updateScope();
-};
+$("all-docs").onchange = () => setScope(null);
 function scopeRow(doc) {
   const row = element("div", undefined, "scope-row");
   const input = element("input");
@@ -190,6 +195,7 @@ function scopeRow(doc) {
   input.value = doc.doc_id;
   input.setAttribute("aria-label", "Search " + doc.title + " (" + doc.doc_id + ")");
   input.onchange = () => {
+    emptyScope = false;
     if (input.checked) selected.add(doc.doc_id);
     else selected.delete(doc.doc_id);
     updateScope();
@@ -203,6 +209,11 @@ function welcome(docs) {
   quick.replaceChildren();
   $("suggestions").hidden = !docs.length;
   if (!docs.length) {
+    if (emptyScope || selected.size) {
+      $("subtitle").textContent = "Choose an indexed document to continue.";
+      quick.append(action("layers", "Choose documents", () => showLibrary(true)));
+      return;
+    }
     $("subtitle").textContent = "Upload a PDF or Markdown file to start exploring.";
     quick.append(action("upload", "Add a document", () => $("picker").click()));
     return;
@@ -264,9 +275,6 @@ $("cancel-pair").onclick = () => $("compare").close();
 async function refresh() {
   try {
     library = await request("/documents");
-    for (const id of selected) {
-      if (!library.some(doc => doc.doc_id === id)) selected.delete(id);
-    }
     $("count").textContent = library.length;
     $("docs").replaceChildren(...library.map(scopeRow));
     if (!library.length) $("docs").append(element("small", "No documents indexed yet."));
@@ -281,7 +289,6 @@ async function refresh() {
 }
 $("refresh").onclick = refresh;
 $("attach").onclick = () => $("picker").click();
-refresh();
 
 async function upload(files) {
   if (uploading || !files.length) return;
@@ -330,7 +337,8 @@ function developerDetails(data, job, body) {
   }
   field("Mode", data.greeting ? "Greeting" : data.summary_title || data.document_choices?.length
     ? "Document highlights" : job.mode);
-  field("Scope", body.summary_doc_id || body.doc_ids?.join(", ") || "All documents");
+  field("Scope", body.summary_doc_id || (body.doc_ids ? body.doc_ids.join(", ") || "No documents" : "All documents"));
+  if (data.rewritten_query) field("Rewritten query", data.rewritten_query);
   const timings = data.timings ?? data.timings_ms ?? {};
   for (const [name, ms] of Object.entries(typeof timings === "number" ? {total_ms: timings} : timings)) {
     if (typeof ms === "number") field(name.replace(/_ms$/, "").replaceAll("_", " "), ms.toFixed(1) + " ms");
@@ -433,7 +441,7 @@ function ask(question, docs = []) {
   if (!question || current) return;
   const bodies = (docs.length ? docs : [null]).map(doc => ({
     question, mode: $("mode").value, allow_excerpt:true, summary_doc_id:doc?.doc_id,
-    doc_ids:selected.size ? [...selected] : null
+    doc_ids:emptyScope || selected.size ? [...selected] : null
   }));
   const label = !docs.length ? question : docs.length === 1 ? "Summarize " + docs[0].title :
     "Compare " + docs[0].title + " and " + docs[1].title;
@@ -444,6 +452,7 @@ function ask(question, docs = []) {
 
 async function run(job) {
   if (current) return;
+  setScope(job.bodies[0].doc_ids);
   closeSources();
   if (narrow.matches) showLibrary(false);
   const controller = current = new AbortController();
@@ -459,11 +468,17 @@ async function run(job) {
   tick();
   const timer = setInterval(tick, 100);
   try {
-    const results = await Promise.all(job.bodies.map(body => request("/query", {
-      method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(body), signal:controller.signal
-    })));
-    if (current !== controller || controller.signal.aborted) return;
+    const results = [];
+    // Comparisons issue two summary requests. Wait for the first chat ID before the second.
+    for (const body of job.bodies) {
+      const data = await request("/query", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...body, conversation_id:conversationId || "new"}), signal:controller.signal
+      });
+      if (current !== controller || controller.signal.aborted) return;
+      activate(data.conversation_id);
+      results.push(data);
+    }
     response.className = results.length > 1 ? "comparison" : "";
     response.replaceChildren(...results.map((data, i) => render(data, job, job.bodies[i])));
   } catch (err) {
@@ -475,6 +490,7 @@ async function run(job) {
       action("refresh", "Retry", () => run(job)));
   } finally {
     clearInterval(timer);
+    refreshHistory();
     if (current === controller) {
       current = null;
       busy(false);
@@ -494,7 +510,7 @@ box.onkeydown = e => {
     ask(box.value);
   }
 };
-$("new").onclick = $("mini-new").onclick = () => {
+function resetThread() {
   current?.abort();
   current = null;
   busy(false);
@@ -507,4 +523,117 @@ $("new").onclick = $("mini-new").onclick = () => {
   box.value = "";
   resize();
   box.focus();
+}
+
+function activate(id) {
+  conversationId = id;
+  try {
+    if (id) sessionStorage.setItem("folio.chat", id);
+    else sessionStorage.removeItem("folio.chat");
+  } catch {}
+  for (const button of $("chats").querySelectorAll("[data-id]")) {
+    button.setAttribute("aria-current", String(button.dataset.id === id));
+  }
+}
+
+function setScope(ids) {
+  emptyScope = ids?.length === 0;
+  selected.clear();
+  for (const id of ids || []) selected.add(id);
+  updateScope();
+}
+
+function newChat() {
+  resetThread();
+  activate(null);
+  setScope(null);
+  $("history-status").textContent = "";
+}
+$("new").onclick = $("mini-new").onclick = newChat;
+
+async function openChat(id) {
+  current?.abort();
+  const control = current = new AbortController();
+  busy(true);
+  $("history-status").textContent = "Loading chat…";
+  try {
+    const chat = await request("/conversations/" + encodeURIComponent(id), {signal:control.signal});
+    if (current !== control || control.signal.aborted) return;
+    current = null;
+    resetThread();
+    activate(chat.id);
+    setScope(chat.doc_ids);
+    $("intro").hidden = true;
+    for (let i = 0; i < chat.messages.length; i += 2) {
+      const user = chat.messages[i], reply = chat.messages[i + 1];
+      const body = {...user.metadata, question:user.content};
+      const data = {...reply.metadata, ...reply, answer:reply.content, rewritten_query:user.rewritten_query};
+      const label = body.summary_doc_id && data.summary_title ? "Summarize " + data.summary_title : user.content;
+      const mode = Array.from($("mode").options).find(o => o.value === body.mode);
+      const job = {label, bodies:[body], mode:mode?.textContent || body.mode};
+      thread.append(element("article", label, "user"), render(data, job, body));
+      if (mode) $("mode").value = mode.value;
+    }
+    scrollArea.scrollTop = scrollArea.scrollHeight;
+    $("history-status").textContent = "";
+  } catch (err) {
+    if (current !== control) return;
+    if (err.status === 404 && (!conversationId || conversationId === id)) newChat();
+    $("history-status").textContent = control.signal.aborted && !err.status ? "" : err.message;
+  } finally {
+    if (current === control) {
+      current = null;
+      busy(false);
+    }
+  }
+}
+
+async function deleteChat(chat) {
+  if (!confirm("Delete “" + chat.title + "” and all its messages?")) return;
+  try {
+    await request("/conversations/" + encodeURIComponent(chat.id), {method:"DELETE"});
+  } catch (err) {
+    if (err.status !== 404) {
+      $("history-status").textContent = err.message;
+      return;
+    }
+  }
+  if (conversationId === chat.id) newChat();
+  refreshHistory();
+}
+
+function chatRow(chat) {
+  const row = element("div");
+  const open = action("chat", "", () => openChat(chat.id));
+  open.append(element("span", chat.title));
+  open.title = chat.title;
+  open.dataset.id = chat.id;
+  open.setAttribute("aria-current", String(conversationId === chat.id));
+  const remove = action("trash", "", () => deleteChat(chat), "icon");
+  remove.title = "Delete " + chat.title;
+  remove.setAttribute("aria-label", remove.title);
+  row.append(open, remove);
+  return row;
+}
+
+async function refreshHistory() {
+  const version = ++historyVersion;
+  try {
+    const chats = await request("/conversations");
+    if (version !== historyVersion) return;
+    $("chats").replaceChildren(...chats.map(chatRow));
+    if (!chats.length) $("chats").append(element("small", "Your chats will appear here."));
+    $("chats").scrollTop = 0;
+  } catch {
+    if (version === historyVersion) $("history-status").textContent = "Could not load chats. Try refreshing.";
+  }
+}
+$("reload-history").onclick = () => {
+  $("history-status").textContent = "";
+  refreshHistory();
 };
+refresh();
+refreshHistory();
+let savedId;
+try { savedId = sessionStorage.getItem("folio.chat"); } catch {}
+if (savedId) openChat(savedId);

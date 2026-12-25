@@ -30,10 +30,12 @@ services:
       QDRANT_URL: http://qdrant:6333
       RAW_DIR: /srv/data/raw
       CHUNKS_PATH: /srv/data/processed/chunks.jsonl
+      CHATS_DB_PATH: /srv/data/chats/chats.db
       EMBEDDING_CACHE: /srv/data/models
     volumes:
       - ./data/raw:/srv/data/raw
       - processed:/srv/data/processed
+      - chats:/srv/data/chats
       - models:/srv/data/models
     ports:
       - "127.0.0.1:8000:8000"
@@ -49,5 +51,6 @@ services:
 volumes:
   vectors:
   processed:
+  chats:
   models:
 

@@ -10,6 +10,7 @@ class Settings(BaseSettings):
 
     raw_dir: Path = Path("data/raw")
     chunks_path: Path = Path("data/processed/chunks.jsonl")
+    chats_db_path: Path = Path("data/chats.db")
     eval_dataset_path: Path = Path("eval/dataset.json")
     eval_reports_dir: Path = Path("eval/reports")
     qdrant_url: AnyHttpUrl | None = None

@@ -10,3 +10,4 @@ data/raw/*
 data/processed/
 data/models/
 data/qdrant/
+data/chats.db*

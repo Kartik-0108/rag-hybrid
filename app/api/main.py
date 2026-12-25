@@ -21,9 +21,11 @@ from app.generation.citation_verifier import Answer, abstain
 from app.generation.excerpts import LocalExcerpt
 from app.generation.grounded import generate
 from app.generation.llm import LLM, ProviderClient
+from app.generation.query_rewriter import HISTORY_LIMIT, rewrite_query
 from app.generation.summary import summarize, summary_target
 from app.ingestion.ingest import read_chunks
 from app.retrieval.pipeline import Mode
+from app.storage.chat_store import ChatStore, Conversation, History, TimedAnswer
 
 logger = logging.getLogger("uvicorn.error")
 EXCERPT_WAIT_SECONDS = 10.0
@@ -37,15 +39,20 @@ class Query(BaseModel):
     allow_excerpt: bool = False
     summary_doc_id: str | None = Field(default=None, min_length=1)
     doc_ids: list[str] | None = None
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
-class Result(Answer):
+class Result(TimedAnswer):
     request_id: str
-    timings: dict[str, float]
     local_excerpt: bool = False
     greeting: bool = False
     summary_title: str | None = None
     document_choices: list[DocumentInfo] = Field(default_factory=list)
+
+
+class ConversationResult(Result):
+    conversation_id: str
+    rewritten_query: str | None
 
 
 def _overview(store: Index, doc_id: str) -> Answer:
@@ -61,6 +68,7 @@ def create_app(
 ) -> FastAPI:
     cfg = settings or Settings()
     store = index or Index(cfg)
+    chats = ChatStore(cfg.chats_db_path)
     indexing = asyncio.Lock()
     provider = llm or ProviderClient(cfg)
     configured = llm is not None or bool(
@@ -113,11 +121,68 @@ def create_app(
             raise HTTPException(413, "File exceeds 25 MiB")
         return await ingest([file])
 
+    @api.get("/conversations")
+    async def conversations() -> list[Conversation]:
+        return await run_in_threadpool(chats.list_recent)
+
+    @api.get("/conversations/{conversation_id}")
+    async def conversation(conversation_id: str) -> History:
+        history = await run_in_threadpool(chats.get, conversation_id)
+        if history is None:
+            raise HTTPException(404, "Conversation not found")
+        return history
+
+    @api.delete("/conversations/{conversation_id}")
+    async def delete_conversation(conversation_id: str) -> dict[str, bool]:
+        if not await run_in_threadpool(chats.delete, conversation_id):
+            raise HTTPException(404, "Conversation not found")
+        return {"deleted": True}
+
     @api.post("/query")
-    async def query(body: Query) -> Result:
+    async def query(body: Query) -> ConversationResult | Result:
+        start = perf_counter()
+        chat_id = None if body.conversation_id == "new" else body.conversation_id
+        history = None
+        if chat_id is not None:
+            history = await run_in_threadpool(chats.get, chat_id, limit=HISTORY_LIMIT)
+            if history is None:
+                raise HTTPException(404, "Conversation not found")
+            if "doc_ids" not in body.model_fields_set:
+                body.doc_ids = history.doc_ids
+
+        greeting = bool(re.fullmatch(r"(?:hi|hello|hey)(?: there)?[.!?\s]*", body.question, re.I))
+        rewritten = None
+        if history and history.messages and not greeting and summary_target(body.question) is None:
+            rewrite_start = perf_counter()
+            search_query = await rewrite_query(
+                body.question, history.messages, provider if configured else None
+            )
+            if search_query != body.question:
+                rewritten = search_query
+            rewrite_ms = (perf_counter() - rewrite_start) * 1000
+        else:
+            rewrite_ms = None
+
+        result = await answer_query(body, greeting, rewritten)
+        if body.conversation_id is None:
+            return result
+        if rewrite_ms is not None:
+            result.timings["rewrite_ms"] = rewrite_ms
+        if history:
+            result.timings["total_ms"] = (perf_counter() - start) * 1000
+        try:
+            saved_id = await run_in_threadpool(
+                chats.save_turn, chat_id, body.question, body.doc_ids, result, rewritten,
+                request_metadata=body.model_dump(exclude={"question", "conversation_id"}),
+            )
+        except KeyError as exc:
+            raise HTTPException(404, "Conversation was deleted") from exc
+        return ConversationResult(**result.model_dump(), conversation_id=saved_id,
+                                  rewritten_query=rewritten)
+
+    async def answer_query(body: Query, greeting: bool, rewritten: str | None) -> Result:
         start = perf_counter()
         request_id = str(uuid4())
-        greeting = bool(re.fullmatch(r"(?:hi|hello|hey)(?: there)?[.!?\s]*", body.question, re.I))
         if greeting:
             reply = Result(
                 answer="Hi! What would you like to know about your documents?",
@@ -164,12 +229,12 @@ def create_app(
                               summary_title=doc["title"], local_excerpt=True,
                               timings={"total_ms": elapsed})
         candidates = await run_in_threadpool(
-            store.search, body.question, body.top_k, body.mode, body.doc_ids
+            store.search, rewritten or body.question, body.top_k, body.mode, body.doc_ids
         )
         retrieved = perf_counter()
         local = body.allow_excerpt and not configured
         if local:
-            answer = await generate(body.question, candidates, LocalExcerpt(), cfg)
+            answer = await generate(body.question, candidates, LocalExcerpt(rewritten), cfg)
         else:
             # Only clients that accept excerpts opt into a shorter provider deadline.
             try:
@@ -183,7 +248,7 @@ def create_app(
                 for code in answer.warnings
             ):
                 # Reuse only the scoped candidates. All evidence and citation gates still apply.
-                excerpt = await generate(body.question, candidates, LocalExcerpt(), cfg)
+                excerpt = await generate(body.question, candidates, LocalExcerpt(rewritten), cfg)
                 if not excerpt.abstained:
                     excerpt.warnings = answer.warnings
                     answer = excerpt
