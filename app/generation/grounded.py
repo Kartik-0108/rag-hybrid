@@ -51,6 +51,14 @@ async def generate(
     prompt = f"Question: {json.dumps(question)}\nSources:\n{format_context(chunks)}"
     try:
         raw = await llm.complete(SYSTEM, prompt)
+    except httpx.HTTPStatusError as exc:
+        failure = abstain("generation_unavailable")
+        failure.warnings.append(f"provider_http_{exc.response.status_code}")
+        return failure
+    except httpx.TimeoutException:
+        return abstain("provider_timeout")
+    except httpx.TransportError:
+        return abstain("provider_connection_failed")
     except (httpx.HTTPError, RuntimeError, ValueError, KeyError, TypeError, IndexError):
         return abstain("generation_unavailable")
     return verify_citations(raw, chunks, question=question)

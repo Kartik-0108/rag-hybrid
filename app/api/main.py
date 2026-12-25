@@ -17,7 +17,7 @@ from pypdf.errors import PdfReadError
 
 from app.api.index import DocumentInfo, Index
 from app.config import Settings
-from app.generation.citation_verifier import Answer
+from app.generation.citation_verifier import Answer, abstain
 from app.generation.excerpts import LocalExcerpt
 from app.generation.grounded import generate
 from app.generation.llm import LLM, ProviderClient
@@ -26,6 +26,7 @@ from app.ingestion.ingest import read_chunks
 from app.retrieval.pipeline import Mode
 
 logger = logging.getLogger("uvicorn.error")
+EXCERPT_WAIT_SECONDS = 10.0
 
 
 class Query(BaseModel):
@@ -167,7 +168,26 @@ def create_app(
         )
         retrieved = perf_counter()
         local = body.allow_excerpt and not configured
-        answer = await generate(body.question, candidates, LocalExcerpt() if local else provider, cfg)
+        if local:
+            answer = await generate(body.question, candidates, LocalExcerpt(), cfg)
+        else:
+            # Only clients that accept excerpts opt into a shorter provider deadline.
+            try:
+                async with asyncio.timeout(EXCERPT_WAIT_SECONDS if body.allow_excerpt else None):
+                    answer = await generate(body.question, candidates, provider, cfg)
+            except TimeoutError:
+                answer = abstain("provider_timeout")
+            if body.allow_excerpt and answer.abstained and any(
+                code in {"provider_timeout", "provider_connection_failed", "provider_http_429",
+                         "provider_http_408"} or code.startswith("provider_http_5")
+                for code in answer.warnings
+            ):
+                # Reuse only the scoped candidates. All evidence and citation gates still apply.
+                excerpt = await generate(body.question, candidates, LocalExcerpt(), cfg)
+                if not excerpt.abstained:
+                    excerpt.warnings = answer.warnings
+                    answer = excerpt
+                    local = True
         end = perf_counter()
         timings = {
             "retrieval_ms": (retrieved - start) * 1000,
@@ -177,6 +197,7 @@ def create_app(
         logger.info(json.dumps({
             "event": "query", "request_id": request_id, "mode": body.mode,
             "timings": timings, "abstained": answer.abstained,
+            "local_excerpt": local, "warnings": answer.warnings,
         }))
         return Result(**answer.model_dump(), timings=timings, request_id=request_id, local_excerpt=local)
 

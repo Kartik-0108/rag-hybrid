@@ -262,7 +262,12 @@ The browser sends `allow_excerpt: true`. When the selected provider lacks
 a key or model, the app tries to quote a matching sentence from the
 retrieved passages and labels the result **Local excerpt**. It still checks
 evidence, citations and relevance. Direct API requests keep the default
-provider behavior unless they opt in. With a configured provider, eligible
+provider behavior unless they opt in. When excerpts are enabled, Folio
+allows 10 seconds for generation after retrieval. On timeout, connection
+failure, rate limiting or a server error, it tries a verified excerpt from
+the same search results. This can be an example rather than a full answer.
+Provider failures never bypass citation or evidence checks.
+With a configured provider, eligible
 queries and retrieved passages go to that provider.
 
 ## Switching LLM Providers (Gemini API & Local Ollama)

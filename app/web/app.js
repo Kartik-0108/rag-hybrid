@@ -226,13 +226,24 @@ function render(article, data, mode) {
   if (data.abstained || data.warnings?.length) {
     const banner = element("div", undefined, "warning");
     const help = {
+      provider_timeout: "The answer service took too long to respond.",
+      provider_connection_failed: "Folio couldn’t connect to the answer service.",
+      provider_http_503: "The answer service is temporarily unavailable.",
+      provider_http_429: "The provider’s request limit was reached.",
+      provider_http_401: "Check the API key for your configured provider.",
+      provider_http_403: "Check the API key and model permissions.",
+      provider_http_404: "Check the configured model and provider URL.",
       generation_unavailable: "The answer service is unavailable. Try again in a moment.",
       below_evidence_threshold: "Try a specific topic or use Summarize to explore a document.",
       off_topic_answer: "Try naming the topic or adding a detail from the document.",
       insufficient_evidence: "Try a more specific question or check the document has readable text."
     };
-    banner.append(element("strong", data.abstained ? "No verified answer" : "Warning"),
-      element("div", help[data.warnings[0]] || "I couldn’t verify the sources. Try rephrasing your question."));
+    const reason = data.warnings.find(code => code.startsWith("provider_"));
+    const fallback = data.local_excerpt && !data.abstained;
+    const message = help[reason] || help[data.warnings[0]] ||
+      "I couldn’t verify the sources. Try rephrasing your question.";
+    banner.append(element("strong", fallback ? "Related passage from your document" : "No verified answer"),
+      element("div", message + (fallback ? " Showing a verified excerpt instead." : "")));
     const details = element("details");
     details.append(element("summary", "Technical details"), data.warnings.join(", "));
     banner.append(details);
