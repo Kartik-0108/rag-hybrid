@@ -61,7 +61,26 @@ $("theme").onclick = () => {
 // Each side pane can dock independently on wide screens.
 const narrow = matchMedia("(max-width: 920px)");
 const overlaySources = matchMedia("(max-width: 1199px)");
-let sourceAnswer = null, sourceChip = null;
+let sourceAnswer = null, studyAnswer = null, sourceChip = null;
+let activeView = "chat";
+
+function selectView(view) {
+  if (view === activeView) return;
+  closeSources();
+  sourceChip = null;
+  activeView = view;
+  for (const tab of $("views").children) {
+    if (tab.dataset.view === view) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  }
+  scrollArea.hidden = document.querySelector(".bottom").hidden = view !== "chat";
+  $("study").hidden = view !== "study";
+  $("analytics").hidden = view !== "analytics";
+  $("toggle-sources").hidden = view === "analytics";
+  if (view === "analytics") document.dispatchEvent(new Event("analytics-open"));
+  if (view === "study") document.dispatchEvent(new Event("study-open"));
+}
+for (const tab of $("views").children) tab.onclick = () => selectView(tab.dataset.view);
 function syncPanels() {
   $("menu").hidden = !$("library").hidden;
   $("mini-new").hidden = !$("library").hidden;
@@ -121,7 +140,7 @@ function showSources(data, number, chip) {
   sourceChip?.classList.remove("active");
   sourceChip = chip;
   sourceChip?.classList.add("active");
-  sourceAnswer = data;
+  if (activeView === "chat") sourceAnswer = data;
   $("sources").hidden = false;
   syncPanels();
   $("cards").replaceChildren();
@@ -152,8 +171,17 @@ function showSources(data, number, chip) {
 }
 $("toggle-sources").onclick = () => {
   if (!$("sources").hidden) return dismiss();
-  showSources(sourceAnswer);
+  showSources(activeView === "study" ? studyAnswer : sourceAnswer);
 };
+
+function citationChip(data, n) {
+  if (!data.citations.some(c => c.n === n)) return null;
+  const chip = element("button", "[" + n + "]", "chip");
+  chip.type = "button";
+  chip.setAttribute("aria-label", "Open source " + n);
+  chip.onclick = () => showSources(data, n, chip);
+  return chip;
+}
 
 // Document selection drives both the request scope and the suggested prompts.
 function activeDocs() {
@@ -190,6 +218,7 @@ function updateScope() {
   $("scope").title = all ? "Change document selection" : docs.map(d => d.title).join(", ");
   questionOffset = 0;
   welcome(docs);
+  document.dispatchEvent(new Event("scope-change"));
 }
 $("all-docs").onchange = () => setScope(null);
 function scopeRow(doc) {
@@ -414,6 +443,38 @@ async function copyAnswer(button, data) {
   setTimeout(() => button.replaceChildren(icon("copy"), "Copy answer"), 1800);
 }
 
+function feedbackControls(data) {
+  const group = element("div", undefined, "feedback");
+  const status = element("small");
+  status.setAttribute("role", "status");
+  const messageId = data.message_id ?? data.id;
+  const buttons = ["up", "down"].map(rating => {
+    const button = action("vote", "", async () => {
+      if (button.getAttribute("aria-pressed") === "true") return;
+      for (const b of buttons) b.disabled = true;
+      try {
+        await request("/messages/" + messageId + "/feedback", {
+          method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({rating, conversation_id:data.conversation_id})
+        });
+        for (const b of buttons) b.setAttribute("aria-pressed", String(b === button));
+        status.textContent = "Saved";
+        setTimeout(() => { status.textContent = ""; }, 1800);
+      } catch {
+        status.textContent = "Couldn’t save rating";
+      } finally {
+        for (const b of buttons) b.disabled = false;
+      }
+    }, "vote-" + rating);
+    button.title = rating === "up" ? "Helpful" : "Not helpful";
+    button.setAttribute("aria-label", button.title);
+    button.setAttribute("aria-pressed", String(data.feedback?.rating === rating));
+    return button;
+  });
+  group.append(status, ...buttons);
+  return group;
+}
+
 function render(data, job, body) {
   const article = element("article", undefined, "answer");
   const meta = element("div", undefined, "meta");
@@ -428,13 +489,7 @@ function render(data, job, body) {
   if (!data.abstained) {
     const reply = element("div", undefined, "reply");
     const text = data.summary_title ? data.answer.split("\n").map(s => "- " + s).join("\n") : data.answer;
-    renderMarkdown(reply, text, n => {
-      if (!data.citations.some(c => c.n === n)) return null;
-      const chip = element("button", "[" + n + "]", "chip");
-      chip.setAttribute("aria-label", "Open source " + n);
-      chip.onclick = () => showSources(data, n, chip);
-      return chip;
-    });
+    renderMarkdown(reply, text, n => citationChip(data, n));
     article.append(reply);
   }
   if (data.document_choices?.length) {
@@ -448,6 +503,7 @@ function render(data, job, body) {
   }
   const copy = action("copy", "Copy answer", () => copyAnswer(copy, data));
   actions.append(copy, action("refresh", "Retry", () => run(job)));
+  if (data.message_id || data.id) actions.append(feedbackControls(data));
   article.append(actions, developerDetails(data, job, body));
   return article;
 }
@@ -530,6 +586,7 @@ async function streamAnswer(body, signal, stage, draft) {
 
 async function run(job) {
   if (current) return;
+  selectView("chat");
   setScope(job.bodies[0].doc_ids);
   closeSources();
   if (narrow.matches) showLibrary(false);
@@ -593,6 +650,7 @@ box.onkeydown = e => {
   }
 };
 function resetThread() {
+  selectView("chat");
   current?.abort();
   current = null;
   busy(false);

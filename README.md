@@ -314,6 +314,47 @@ Provider failures never bypass citation or evidence checks.
 With a configured provider, eligible
 queries and retrieved passages go to that provider.
 
+### Study studio
+
+Select documents in the sidebar, open **Study**, choose a format and optionally
+enter a topic. **Generate** uses Hybrid + Rerank within the current selection,
+independent of the Chat mode. Click a numbered citation to inspect its page
+and passage. A summary or set of notes covers the retrieved passages only.
+
+```powershell
+$body = @{ mode = 'quiz'; doc_ids = @('rfc9111'); topic = 'Cache-Control'; count = 5 }
+Invoke-RestMethod -Method Post http://localhost:8000/study/generate -ContentType 'application/json' -Body ($body | ConvertTo-Json)
+```
+
+`summary` and `notes` return Markdown in `content`. The `quiz` and `flashcards`
+arrays link each exercise to the returned `citations` by `citation_ids`.
+The item limit defaults to 5 and is clamped to 1–15. Short sources can
+yield fewer exercises. An empty scope or insufficient evidence produces
+`abstained: true`. A configured provider receives the topic and selected
+passages. Without a provider or a usable response, Folio builds study
+material directly from verified excerpts. Fill-in-the-blank exercises
+use terms from those passages and require no external quiz service.
+
+### Feedback and analytics
+
+Rate a saved answer with either thumb. The latest vote replaces the previous
+one. Saved query responses and stream completions include `message_id` for
+`POST /messages/{message_id}/feedback`, which accepts `{"rating":"up"}` or
+`{"rating":"down"}` and an optional `comment`. Deleting a chat deletes its votes.
+
+**Analytics** reads `GET /analytics/summary`. Counts start when this version
+is installed. Each completed chat query, including a streamed or stateless
+one, records a single measurement. Study requests are excluded. Latency
+percentiles use linear interpolation. The helpful percentage is the share
+of ratings marked helpful. The benchmark table reads the latest valid
+non-sample report for each mode from `eval/reports/`, mounted read-only in Compose.
+
+SQLite stores metrics without prompts, answers or document IDs. They survive
+chat deletion. If stateless requests arrive before the chat database exists,
+their metrics wait in a sibling `.metrics` SQLite file until the first chat
+or analytics connection imports them. Feedback comments are stored with
+the corresponding vote and are visible to clients with access to that chat.
+
 ## Switching LLM Providers (Gemini API & Local Ollama)
 
 Keep `LLM_PROVIDER=openai` and copy **one** profile from [`.env.example`](.env.example)

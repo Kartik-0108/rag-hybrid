@@ -28,20 +28,23 @@ from app.generation.excerpts import LocalExcerpt
 from app.generation.grounded import generate
 from app.generation.llm import LLM, ProviderClient
 from app.generation.query_rewriter import HISTORY_LIMIT, rewrite_query
+from app.generation.study import StudyRequest, StudyResult, generate_study
 from app.generation.summary import summarize, summary_target
 from app.ingestion.ingest import read_chunks
-from app.progress import stage
+from app.progress import StageClock, stage, stage_clock
 from app.retrieval.pipeline import Mode
+from app.storage.analytics import Analytics, Feedback, QueryMetric, benchmarks
 from app.storage.chat_store import ChatStore, Conversation, History, TimedAnswer
 
 logger = logging.getLogger("uvicorn.error")
 EXCERPT_WAIT_SECONDS = 10.0
+DEFAULT_TOP_K = 5
 
 
 class Query(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     question: str = Field(min_length=1, max_length=4000)
-    top_k: int = Field(default=5, ge=1, le=30)
+    top_k: int = Field(default=DEFAULT_TOP_K, ge=1, le=30)
     mode: Mode = "hybrid_rerank"
     allow_excerpt: bool = False
     summary_doc_id: str | None = Field(default=None, min_length=1)
@@ -59,6 +62,7 @@ class Result(TimedAnswer):
 
 class ConversationResult(Result):
     conversation_id: str
+    message_id: int
     rewritten_query: str | None
 
 
@@ -157,6 +161,36 @@ def create_app(
             raise HTTPException(404, "Conversation not found")
         return {"deleted": True}
 
+    @api.post("/study/generate")
+    async def study(body: StudyRequest) -> StudyResult:
+        if indexing.locked() and store.pipeline is None:
+            raise HTTPException(503, "Documents are being indexed. Retry when indexing finishes.")
+        query_text = body.topic
+        if not query_text:
+            titles = [doc["title"] for doc in await documents()
+                      if body.doc_ids is None or doc["doc_id"] in body.doc_ids]
+            query_text = " ".join(titles)[:1000] or "Overview and key concepts"
+        candidates = await run_in_threadpool(
+            store.search, query_text, DEFAULT_TOP_K, "hybrid_rerank", body.doc_ids,
+        )
+        result = await generate_study(body, candidates, cfg, provider if configured else None)
+        logger.info(json.dumps({"event": "study", "mode": body.mode, "abstained": result.abstained,
+                                "citations": len(result.citations), "local": result.local_excerpt}))
+        return result
+
+    @api.post("/messages/{message_id}/feedback")
+    async def feedback(message_id: int, body: Feedback) -> Feedback:
+        saved = await run_in_threadpool(chats.rate, message_id, body)
+        if saved is None:
+            raise HTTPException(404, "Assistant message not found")
+        return saved
+
+    @api.get("/analytics/summary")
+    async def analytics_summary() -> Analytics:
+        summary = await run_in_threadpool(chats.analytics)
+        summary.benchmarks = await run_in_threadpool(benchmarks, cfg.eval_reports_dir)
+        return summary
+
     @api.post("/query")
     async def query(body: Query) -> ConversationResult | Result:
         start = perf_counter()
@@ -183,21 +217,37 @@ def create_app(
         else:
             rewrite_ms = None
 
-        result = await answer_query(body, greeting, rewritten)
-        if body.conversation_id is None:
-            return result
+        clock = StageClock()
+        handle = stage_clock.set(clock)
+        try:
+            result = await answer_query(body, greeting, rewritten)
+        finally:
+            clock.mark(None)
+            stage_clock.reset(handle)
         if rewrite_ms is not None:
             result.timings["rewrite_ms"] = rewrite_ms
         if history:
             result.timings["total_ms"] = (perf_counter() - start) * 1000
+        metric = QueryMetric(
+            mode=body.mode, total_ms=result.timings["total_ms"],
+            retrieval_ms=clock.elapsed.get("retrieving", 0.0),
+            rerank_ms=clock.elapsed.get("reranking", 0.0),
+            generation_ms=clock.elapsed.get("generating", 0.0),
+            abstained=result.abstained, citation_count=len(result.citations),
+            doc_scope_count=1 if body.summary_doc_id else len(set(body.doc_ids or [])),
+        )
+        if body.conversation_id is None:
+            await run_in_threadpool(chats.record_metric, metric)
+            return result
         try:
-            saved_id = await run_in_threadpool(
-                chats.save_turn, chat_id, body.question, body.doc_ids, result, rewritten,
+            saved_id, message_id = await run_in_threadpool(
+                chats.save_exchange, chat_id, body.question, body.doc_ids, result, rewritten,
+                metric=metric,
                 request_metadata=body.model_dump(exclude={"question", "conversation_id"}),
             )
         except KeyError as exc:
             raise HTTPException(404, "Conversation was deleted") from exc
-        return ConversationResult(**result.model_dump(), conversation_id=saved_id,
+        return ConversationResult(**result.model_dump(), conversation_id=saved_id, message_id=message_id,
                                   rewritten_query=rewritten)
 
     if EventSourceResponse is not None:

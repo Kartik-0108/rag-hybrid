@@ -27,7 +27,7 @@ def summary_target(question: str) -> str | None:
     return target
 
 
-def _sentences(text: str) -> Iterator[str]:
+def excerpt_sentences(text: str) -> Iterator[str]:
     for block in re.split(r"[●•]|\n\s*\n", text):
         heading, _, rest = block.strip().partition("\n")
         if rest and len(heading.split()) <= 7 and not heading.endswith((".", "?", "!")):
@@ -50,7 +50,7 @@ def summarize(chunks: Sequence[DocumentChunk]) -> Answer:
         return abstain("insufficient_evidence")
     stage("generating")
     candidates = [(i, line, terms(line)) for i, chunk in enumerate(chunks)
-                  for line in _sentences(chunk.text)]
+                  for line in excerpt_sentences(chunk.text)]
     # Score by recurring vocabulary within each portion of the document.
     # Keep short documents eligible for several points from the same page.
     groups = min(5, len(candidates))

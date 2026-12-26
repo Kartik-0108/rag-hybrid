@@ -31,11 +31,13 @@ services:
       RAW_DIR: /srv/data/raw
       CHUNKS_PATH: /srv/data/processed/chunks.jsonl
       CHATS_DB_PATH: /srv/data/chats/chats.db
+      EVAL_REPORTS_DIR: /srv/eval/reports
       EMBEDDING_CACHE: /srv/data/models
     volumes:
       - ./data/raw:/srv/data/raw
       - processed:/srv/data/processed
       - chats:/srv/data/chats
+      - ./eval/reports:/srv/eval/reports:ro
       - models:/srv/data/models
     ports:
       - "127.0.0.1:8000:8000"
