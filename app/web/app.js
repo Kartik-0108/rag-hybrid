@@ -32,7 +32,7 @@ function action(name, text, run, cls = "") {
   return button;
 }
 
-async function request(url, options) {
+async function fetchResponse(url, options) {
   const response = await fetch(url, options);
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
@@ -40,7 +40,11 @@ async function request(url, options) {
     failure.status = response.status;
     throw failure;
   }
-  return response.json();
+  return response;
+}
+
+async function request(url, options) {
+  return (await fetchResponse(url, options)).json();
 }
 
 function theme(dark) {
@@ -200,8 +204,32 @@ function scopeRow(doc) {
     else selected.delete(doc.doc_id);
     updateScope();
   };
-  row.append(docButton(doc), input);
+  const remove = action("trash", "", () => deleteDocument(doc, remove), "icon remove-doc");
+  remove.title = "Delete document " + doc.title;
+  remove.setAttribute("aria-label", remove.title);
+  row.append(docButton(doc), input, remove);
   return row;
+}
+
+async function deleteDocument(doc, button) {
+  if (!confirm("Delete “" + doc.title + "” (" + doc.doc_id + ")?\n\nThis removes the source file and its search index. Saved chats and quotes will remain.")) return;
+  button.disabled = true;
+  const status = $("status");
+  status.textContent = "Removing document…";
+  try {
+    await request("/documents/" + encodeURIComponent(doc.doc_id), {method:"DELETE"});
+    if (selected.delete(doc.doc_id) && !selected.size) emptyScope = true;
+    library = library.filter(d => d.doc_id !== doc.doc_id);
+    button.closest(".scope-row")?.remove();
+    $("count").textContent = library.length;
+    updateScope();
+    status.textContent = "Document deleted.";
+    await refresh();
+  } catch (err) {
+    button.disabled = false;
+    status.textContent = err.message;
+    if (err.status === 404) await refresh();
+  }
 }
 
 function welcome(docs) {
@@ -450,6 +478,56 @@ function ask(question, docs = []) {
   run({label, bodies, mode:$("mode").selectedOptions[0].textContent});
 }
 
+const stageLabels = {
+  rewriting:"Resolving your follow-up…", retrieving:"Searching documents…",
+  reranking:"Ranking passages…", generating:"Generating…", verifying:"Checking citations…"
+};
+
+async function streamAnswer(body, signal, stage, draft) {
+  const response = await fetchResponse("/query/stream", {
+    method:"POST", headers:{"Content-Type":"application/json", Accept:"text/event-stream"},
+    body:JSON.stringify({...body, conversation_id:conversationId || "new"}), signal
+  });
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) throw new Error("The stream ended before the answer was confirmed.");
+      buffer += decoder.decode(value, {stream:true});
+      // Network chunks can split UTF-8 characters, CRLF pairs and event boundaries.
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop();
+      for (const frame of frames) {
+        const lines = frame.split(/\r?\n/);
+        const name = lines.find(line => line.startsWith("event:"))?.slice(6).trim();
+        if (!name) continue; // SSE keep-alive
+        const data = JSON.parse(lines.filter(line => line.startsWith("data:"))
+          .map(line => line.slice(5).trimStart()).join("\n"));
+        if (name === "error") throw new Error(data.message);
+        if (name === "done") return data;
+        if (name === "stage") {
+          stage.textContent = stageLabels[data.stage] || "Working…";
+          if (data.stage === "generating") draft.hidden = true;
+        }
+        if (name === "token") {
+          if (draft.hidden) {
+            draft.replaceChildren(element("small", "Draft · Not yet verified"));
+            draft.hidden = false;
+          }
+          const follow = scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight < 80;
+          draft.append(data.text);
+          if (follow) scrollArea.scrollTop = scrollArea.scrollHeight;
+        }
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 async function run(job) {
   if (current) return;
   setScope(job.bodies[0].doc_ids);
@@ -459,8 +537,14 @@ async function run(job) {
   $("intro").hidden = true;
   busy(true);
   const elapsed = element("span");
-  const response = element("div", undefined, "pending");
-  response.append(icon("logo"), "Working on your request", elapsed);
+  const response = element("div", undefined, "answer draft");
+  const pending = element("div", undefined, "pending");
+  const stage = element("span", "Sending request…");
+  stage.setAttribute("role", "status");
+  const draft = element("div", undefined, "draft-text");
+  draft.hidden = true;
+  pending.append(icon("logo"), stage, elapsed);
+  response.append(pending, draft);
   thread.append(element("article", job.label, "user"), response);
   scrollArea.scrollTop = scrollArea.scrollHeight;
   const start = performance.now();
@@ -471,10 +555,8 @@ async function run(job) {
     const results = [];
     // Comparisons issue two summary requests. Wait for the first chat ID before the second.
     for (const body of job.bodies) {
-      const data = await request("/query", {
-        method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({...body, conversation_id:conversationId || "new"}), signal:controller.signal
-      });
+      draft.hidden = true;
+      const data = await streamAnswer(body, controller.signal, stage, draft);
       if (current !== controller || controller.signal.aborted) return;
       activate(data.conversation_id);
       results.push(data);

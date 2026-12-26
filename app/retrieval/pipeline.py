@@ -15,6 +15,11 @@ from app.retrieval.reranker import CrossEncoderReranker
 Mode = Literal["bm25", "dense", "hybrid", "hybrid_rerank"]
 
 
+def live_collection(config: Settings) -> str:
+    key = f"{config.embedding_model}:{config.chunks_path.resolve()}"
+    return "api_" + sha256(key.encode()).hexdigest()[:24]
+
+
 class RetrievalPipeline:
     """One corpus snapshot shared by all retrieval modes."""
 
@@ -29,8 +34,7 @@ class RetrievalPipeline:
         snapshot = sha256(f"{config.embedding_model}:{digest}".encode()).hexdigest()[:24]
         collection = f"rag_{snapshot}"
         if live:
-            key = f"{config.embedding_model}:{config.chunks_path.resolve()}"
-            collection = "api_" + sha256(key.encode()).hexdigest()[:24]
+            collection = live_collection(config)
         self.dense = QdrantDenseRetriever(client, embedder, collection)
         if live:
             self.dense.synchronize(chunks, f"rag_{snapshot}")

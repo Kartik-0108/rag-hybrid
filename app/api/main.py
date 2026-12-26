@@ -3,19 +3,25 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf.errors import PdfReadError
 
+try:
+    from fastapi.sse import EventSourceResponse, ServerSentEvent
+except ImportError:  # Older FastAPI installations.
+    EventSourceResponse = None
+
 from app.api.index import DocumentInfo, Index
+from app.api.streaming import query_events
 from app.config import Settings
 from app.generation.citation_verifier import Answer, abstain
 from app.generation.excerpts import LocalExcerpt
@@ -24,6 +30,7 @@ from app.generation.llm import LLM, ProviderClient
 from app.generation.query_rewriter import HISTORY_LIMIT, rewrite_query
 from app.generation.summary import summarize, summary_target
 from app.ingestion.ingest import read_chunks
+from app.progress import stage
 from app.retrieval.pipeline import Mode
 from app.storage.chat_store import ChatStore, Conversation, History, TimedAnswer
 
@@ -96,6 +103,18 @@ def create_app(
     async def documents() -> list[DocumentInfo]:
         return await run_in_threadpool(store.documents)
 
+    @api.delete("/documents/{doc_id:path}")
+    async def delete_document(doc_id: str) -> dict[str, bool | int | str]:
+        try:
+            async with indexing:
+                removed = await run_in_threadpool(store.delete_document, doc_id)
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid document ID or source") from exc
+        if not removed:
+            raise HTTPException(404, "Document not found")
+        logger.info(json.dumps({"event": "document_deleted", "removed_chunks": removed}))
+        return {"deleted": True, "doc_id": doc_id, "removed_chunks": removed}
+
     @api.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -153,6 +172,7 @@ def create_app(
         greeting = bool(re.fullmatch(r"(?:hi|hello|hey)(?: there)?[.!?\s]*", body.question, re.I))
         rewritten = None
         if history and history.messages and not greeting and summary_target(body.question) is None:
+            stage("rewriting")
             rewrite_start = perf_counter()
             search_query = await rewrite_query(
                 body.question, history.messages, provider if configured else None
@@ -179,6 +199,23 @@ def create_app(
             raise HTTPException(404, "Conversation was deleted") from exc
         return ConversationResult(**result.model_dump(), conversation_id=saved_id,
                                   rewritten_query=rewritten)
+
+    if EventSourceResponse is not None:
+        @api.post("/query/stream", response_class=EventSourceResponse)
+        async def query_stream(body: Query) -> AsyncIterator[ServerSentEvent]:
+            async with aclosing(query_events(lambda: query(body))) as events:
+                async for name, data in events:
+                    yield ServerSentEvent(event=name, data=data)
+    else:
+        @api.post("/query/stream")
+        async def legacy_stream(body: Query) -> StreamingResponse:
+            async def frames() -> AsyncIterator[str]:
+                async with aclosing(query_events(lambda: query(body))) as events:
+                    async for name, data in events:
+                        yield f"event: {name}\ndata: {json.dumps(data)}\n\n"
+
+            return StreamingResponse(frames(), media_type="text/event-stream",
+                                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     async def answer_query(body: Query, greeting: bool, rewritten: str | None) -> Result:
         start = perf_counter()
@@ -221,6 +258,7 @@ def create_app(
                         request_id=request_id, timings={"total_ms": (perf_counter() - start) * 1000},
                     )
                 doc = matches[0]
+                stage("retrieving")
                 summary = await run_in_threadpool(_overview, store, doc["doc_id"])
                 elapsed = (perf_counter() - start) * 1000
                 logger.info(json.dumps({"event": "summary", "request_id": request_id,
@@ -228,6 +266,7 @@ def create_app(
                 return Result(**summary.model_dump(), request_id=request_id,
                               summary_title=doc["title"], local_excerpt=True,
                               timings={"total_ms": elapsed})
+        stage("retrieving")
         candidates = await run_in_threadpool(
             store.search, rewritten or body.question, body.top_k, body.mode, body.doc_ids
         )

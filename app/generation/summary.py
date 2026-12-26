@@ -6,6 +6,7 @@ from collections.abc import Iterator, Sequence
 
 from app.generation.citation_verifier import Answer, Draft, Source, abstain, terms, verify_citations
 from app.ingestion.schemas import DocumentChunk
+from app.progress import stage, token
 
 
 def summary_target(question: str) -> str | None:
@@ -47,6 +48,7 @@ def summarize(chunks: Sequence[DocumentChunk]) -> Answer:
     """Choose representative sentences across the document, preserving reading order."""
     if not chunks or len({c.doc_id for c in chunks}) != 1:
         return abstain("insufficient_evidence")
+    stage("generating")
     candidates = [(i, line, terms(line)) for i, chunk in enumerate(chunks)
                   for line in _sentences(chunk.text)]
     # Score by recurring vocabulary within each portion of the document.
@@ -84,6 +86,7 @@ def summarize(chunks: Sequence[DocumentChunk]) -> Answer:
         refs.append(Source(n=n, doc_id=chunk.doc_id, page_start=chunk.page_start,
                            page_end=chunk.page_end, quote=quote))
         lines.append(f"{quote.rstrip('.')} [{n}].")
+        token(("\n" if n > 1 else "") + lines[-1])
     draft = Draft(answer="\n".join(lines), citations=refs)
     # Each point gets a separate marker even when two spans came from one page.
     return verify_citations(draft.model_dump_json(), selected)

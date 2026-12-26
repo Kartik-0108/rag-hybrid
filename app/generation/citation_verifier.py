@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.ingestion.schemas import DocumentChunk
+from app.progress import stage
 
 MARKER = re.compile(r"\[([1-9][0-9]{0,5})\]")
 STOP = set("the an and for of or in a are is be to it do does how when where what why who on".split())
@@ -145,6 +146,7 @@ def verify_citations(
     raw: str, chunks: Sequence[DocumentChunk], question: str | None = None
 ) -> Answer:
     """Verify grounding first. A grounded answer can still miss the question."""
+    stage("verifying")
     result = _verify_grounding(raw, chunks)
     if result.abstained:
         if result.warnings[0] not in {"insufficient_evidence", "invalid_generation_format"}:

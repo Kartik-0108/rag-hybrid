@@ -74,8 +74,13 @@ input[type=checkbox]{width:16px;height:16px;flex:none;margin:0 0 0 auto;accent-c
 .doc strong{font-size:13px;font-weight:550;line-height:1.45;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .doc small{font-weight:400;display:block;margin-top:3px}
 .doc svg:not(.hero){background:var(--mint);color:var(--green);width:31px;height:35px;padding:6px;border-radius:8px}
-.scope-row:nth-child(3n+2) svg{color:var(--blue)!important;background:var(--sky)!important}
-.scope-row:nth-child(3n+3) svg{color:var(--lilac)!important;background:var(--iris)!important}
+.scope-row:nth-child(3n+2) .doc svg{color:var(--blue);background:var(--sky)}
+.scope-row:nth-child(3n+3) .doc svg{color:var(--lilac);background:var(--iris)}
+.scope-row{padding-right:4px}
+.scope-row .remove-doc{width:29px;color:var(--quiet)}
+.remove-doc svg:not(.hero){width:16px;height:16px}
+.remove-doc:hover{background:var(--amber);color:var(--gold)}
+@media(hover:hover){.scope-row:not(:hover):not(:focus-within) .remove-doc{opacity:.54}}
 .preferences{border-top:1px solid var(--line);padding:18px 1px 16px}
 .preferences label,#pair label{display:block;font-size:13px;font-weight:550;color:var(--detail);margin-bottom:8px}
 .select-wrap{position:relative}
@@ -148,6 +153,10 @@ textarea::placeholder{color:var(--quiet)}
 .pending,.interrupted{display:flex;align-items:center;gap:10px;color:var(--quiet);padding:10px 2px}
 .pending svg{color:var(--accent)}
 .pending span{font-variant-numeric:tabular-nums}
+.draft .pending{padding:0;font-size:14px;color:var(--detail)}
+.draft .pending span:last-child{margin-left:auto;color:var(--quiet);font-size:13px}
+.draft-text{margin-top:14px;border-left:2px solid var(--focus);padding-left:14px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
+.draft-text small{display:block;margin-bottom:5px;color:var(--gold);font-weight:600}
 .comparison{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
 .answer{min-width:0;background:var(--card);box-shadow:var(--shadow);border:1px solid var(--line);border-radius:18px;padding:21px 24px 12px;margin-bottom:30px}
 .meta,.actions,.badge{display:flex;gap:9px;align-items:center;flex-wrap:wrap}

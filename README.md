@@ -250,6 +250,11 @@ Uploading changed content with the same document ID replaces its previous
 file and chunks. Identical uploads return 409. The ID is the relative file
 path without its extension, so use distinct stems to keep both versions.
 `GET /documents` returns the document ID, title and chunk count.
+Use the trash icon beside a document to remove it. After confirmation,
+`DELETE /documents/{doc_id}` removes the raw file, JSONL chunks and live
+BM25 and Qdrant entries. Saved chats still contain their original answers
+and quotes. Delete those chats separately if needed. If you delete the only
+selected document, select another document or **All documents** to resume.
 
 Check one or more documents in the sidebar to limit searches and summaries.
 Choose **All documents** or clear the last check to search the whole library.
@@ -282,6 +287,20 @@ verification use the original question and retrieved passages. The first turn
 skips rewriting. If rewriting fails or exceeds five seconds, Folio searches
 the original question. Without a provider, simple references such as “it”
 after “What is AWS Lambda?” can be resolved locally.
+
+### Streaming answers
+
+The browser sends the same JSON request as `POST /query` to
+`POST /query/stream` and reads Server-Sent Events. Each `stage` identifies
+work actually performed. OpenAI-compatible endpoints stream answer text
+in `token` events. A local excerpt arrives as one passage. **Stop** aborts
+the request. Draft text is unverified and may be withdrawn.
+
+Use only the `done` payload to display final answers, verification flags,
+citations or abstentions. It includes the usual `timings` and the same
+values under `timings_ms`. Only completed turns with a conversation ID
+are saved. An `error` event ends a failed stream. Discard any draft on
+error or disconnect. The original `POST /query` continues to return JSON.
 
 The browser sends `allow_excerpt: true`. When the selected provider lacks
 a key or model, the app tries to quote a matching sentence from the

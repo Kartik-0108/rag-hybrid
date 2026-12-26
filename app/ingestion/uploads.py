@@ -10,6 +10,46 @@ from tempfile import TemporaryDirectory
 from fastapi import UploadFile
 
 
+def validate_doc_id(doc_id: str) -> None:
+    # Full ingestion also supports IDs relative to nested directories.
+    for part in doc_id.split("/"):
+        if (not part or part.endswith((" ", ".")) or "\\" in part or ":" in part
+                or any(ord(c) < 32 for c in part)
+                or re.match(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(?:\.|$)", part, re.I)):
+            raise ValueError("Invalid document ID")
+
+
+@contextmanager
+def staged_removal(raw: Path, doc_id: str) -> Iterator[None]:
+    """Keep the source recoverable until the new JSONL snapshot is published."""
+    validate_doc_id(doc_id)
+    folder = raw.resolve()
+    for part in doc_id.split("/")[:-1]:
+        folder /= part
+        if folder.is_symlink() or folder.is_junction():
+            raise ValueError("Invalid document directory")
+    matches = [
+        path for path in folder.iterdir()
+        if path.stem == doc_id.split("/")[-1] and path.suffix.lower() in {".pdf", ".md", ".markdown"}
+    ] if folder.is_dir() else []
+    if not matches:
+        # An indexed document can outlive its raw file.
+        yield
+        return
+    path = matches[0]
+    if (len(matches) != 1 or path.is_symlink() or not path.is_file()
+            or not path.resolve().is_relative_to(raw.resolve())):
+        raise ValueError("Unsafe or ambiguous document source")
+    with TemporaryDirectory(dir=folder) as work:
+        backup = Path(work) / "source.bak"
+        path.replace(backup)
+        try:
+            yield
+        except BaseException:
+            backup.replace(path)
+            raise
+
+
 @contextmanager
 def staged_uploads(raw: Path, files: list[UploadFile]) -> Iterator[list[Path]]:
     remaining = 25 * 1024 * 1024

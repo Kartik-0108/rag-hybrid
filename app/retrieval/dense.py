@@ -21,6 +21,33 @@ def _scope(doc_ids: list[str]) -> models.Filter:
     ])
 
 
+@contextmanager
+def remove_document(client: QdrantClient, collection: str, doc_id: str) -> Iterator[None]:
+    """Only back up vectors for the removed ID. No embedding model is needed."""
+    if not client.collection_exists(collection):
+        yield
+        return
+    scope = _scope([doc_id])
+    backup: list[models.PointStruct] = []
+    offset = None
+    while True:
+        records, offset = client.scroll(
+            collection, scroll_filter=scope, limit=64, offset=offset,
+            with_vectors=True, with_payload=True,
+        )
+        backup.extend(models.PointStruct(id=r.id, vector=r.vector, payload=r.payload)
+                      for r in records if r.vector is not None)
+        if offset is None:
+            break
+    try:
+        client.delete(collection, points_selector=models.FilterSelector(filter=scope), wait=True)
+        yield
+    except Exception:
+        for batch in batched(backup, 64):
+            client.upsert(collection, points=list(batch), wait=True)
+        raise
+
+
 class QdrantDenseRetriever(BaseRetriever):
     def __init__(
         self, client: QdrantClient, embedder: Embedder, collection: str

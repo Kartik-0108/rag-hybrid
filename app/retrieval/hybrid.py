@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from typing import Protocol
 
 from app.ingestion.schemas import DocumentChunk
+from app.progress import stage
 from app.retrieval.interfaces import BaseRetriever
 
 
@@ -60,7 +61,10 @@ class RerankedRetriever:
             candidates = [c for c in candidates if c.doc_id in doc_ids]
         else:
             candidates = self.hybrid(question, limit)
-        return self.reranker.rank(question, candidates)[:top_k] if candidates else []
+        if not candidates:
+            return []
+        stage("reranking")
+        return self.reranker.rank(question, candidates)[:top_k]
 
     def __call__(
         self, question: str, top_k: int, doc_ids: list[str] | None = None

@@ -9,12 +9,13 @@ from qdrant_client import QdrantClient
 
 from app.config import Settings
 from app.ingestion.ingest import chunks_for_uploads, ingest, read_chunks, stage_chunks
-from app.ingestion.uploads import publish_files, staged_uploads
+from app.ingestion.uploads import publish_files, staged_removal, staged_uploads, validate_doc_id
 from app.ingestion.schemas import DocumentChunk
-from app.retrieval.dense import connect
+from app.retrieval.bm25 import BM25Retriever
+from app.retrieval.dense import connect, remove_document
 from app.retrieval.hybrid import RerankedRetriever, Reranker
 from app.retrieval.interfaces import Embedder
-from app.retrieval.pipeline import Mode, RetrievalPipeline
+from app.retrieval.pipeline import Mode, RetrievalPipeline, live_collection
 
 
 class DocumentInfo(TypedDict):
@@ -57,11 +58,43 @@ class Index:
         )
         return pipeline, len(chunks)
 
+    def _has_chunks(self) -> bool:
+        path = self.config.chunks_path
+        return path.is_file() and path.stat().st_size > 0
+
+    def delete_document(self, doc_id: str) -> int:
+        validate_doc_id(doc_id)
+        output = self.config.chunks_path
+        with self.lock:
+            if not self._has_chunks():
+                return 0
+            current = self.pipeline
+            chunks = list(current.bm25.chunks.values()) if current else read_chunks(output)
+            remaining = [chunk for chunk in chunks if chunk.doc_id != doc_id]
+            removed = len(chunks) - len(remaining)
+            if not removed:
+                return 0
+            bm25 = BM25Retriever(remaining) if remaining and current else None
+            if self.client is None:
+                self.client = connect(self.config)
+            with TemporaryDirectory(dir=output.parent) as work:
+                pending = Path(work) / "chunks.jsonl"
+                stage_chunks(output, pending, [], {doc_id})
+                with staged_removal(self.config.raw_dir, doc_id), remove_document(
+                    self.client, live_collection(self.config), doc_id
+                ):
+                    pending.replace(output)
+                    if current and bm25:
+                        current.publish(bm25)
+                    else:
+                        self.pipeline = None
+            return removed
+
     def documents(self) -> list[DocumentInfo]:
         with self.lock:
             if self.pipeline is not None:
                 chunks = self.pipeline.bm25.chunks.values()
-            elif self.config.chunks_path.exists():
+            elif self._has_chunks():
                 chunks = read_chunks(self.config.chunks_path)
             else:
                 return []
@@ -91,7 +124,7 @@ class Index:
             # The API serializes writers. Readers keep using this snapshot while
             # the upload is parsed, tokenized and embedded outside the search lock.
             with self.lock:
-                if self.pipeline is None and output.exists():
+                if self.pipeline is None and self._has_chunks():
                     self.pipeline, _ = self._build(output)
                 current = self.pipeline
 
@@ -123,7 +156,7 @@ class Index:
     ) -> list[tuple[DocumentChunk, float | None]]:
         with self.lock:
             if self.pipeline is None:
-                if not self.config.chunks_path.exists():
+                if not self._has_chunks():
                     return []
                 self.pipeline, _ = self._build(self.config.chunks_path)
             retrieve = self.pipeline.retriever(mode)
